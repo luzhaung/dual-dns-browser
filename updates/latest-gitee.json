@@ -1,21 +1,21 @@
 {
-  "version": "1.2.11",
-  "published_at": "2026-11-12T06:59:39.876Z",
-  "notes": "## v1.2.11\n\n修复 Windows 局域网在线状态反复变化导致聊天无法正常发送的问题，并优化消息发送反馈。\n\n- Windows 端增加 TCP 心跳保活，避免防火墙拦截 UDP 广播时，“在线电脑”反复在线 / 离线切换。\n- 在线电脑列表只在内容变化时更新，减少列表刷新导致的输入中断。\n- 选中电脑后不再依赖瞬时在线状态才能输入和发送；真正发送失败时再显示错误提示。\n- 发送成功后不再弹出右下角 Toast，发送按钮会依次显示加载动画和绿色对号，然后恢复为“发送”。\n- 收到新消息或待接收文件时，macOS 菜单栏图标和 Dock 图标会显示未读数字；打开对应聊天后自动清零。",
-  "release_page": "https://gitee.com/phpbest/dual-dns-browser/releases/tag/v1.2.11",
+  "version": "1.2.12",
+  "published_at": "2026-12-03T08:17:00.954Z",
+  "notes": "## v1.2.12\n\n修复局域网聊天长文字被截断的问题，并完善系统主题的自动跟随。\n\n- 聊天输入框改为可自动增高的多行输入：Enter 发送，Shift+Enter 换行，超过约 5 行后在输入框内滚动。\n- 单条文字消息上限从 2000 字提高到 10000 字；长段落和长 URL 会在消息气泡内完整换行，不再被裁切。\n- 夜间模式默认跟随 macOS / Windows 的系统外观，系统切换浅色或深色时应用会自动同步。\n- 右上角改为“跟随系统 / 日间 / 夜间”三选一开关，当前模式有明确高亮；选择会记住，切回“跟随系统”即可恢复自动同步。\n- 升级后保留旧版本的日间 / 夜间选择，不会被重置。",
+  "release_page": "https://gitee.com/phpbest/dual-dns-browser/releases/tag/v1.2.12",
   "downloads": {
-    "macos-aarch64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.11/DualDNS-Browser-1.2.11-macOS-AppleSilicon.dmg",
-    "macos-x86_64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.11/DualDNS-Browser-1.2.11-macOS-Intel.dmg",
-    "windows-x86_64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.11/DualDNS-Browser-1.2.11-Windows-x64-Setup.exe"
+    "macos-aarch64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.12/DualDNS-Browser-1.2.12-macOS-AppleSilicon.dmg",
+    "macos-x86_64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.12/DualDNS-Browser-1.2.12-macOS-Intel.dmg",
+    "windows-x86_64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.12/DualDNS-Browser-1.2.12-Windows-x64-Setup.exe"
   },
   "checksums": {
-    "macos-aarch64": "0a9ebaf77834fb9f4a3644156067e929e59d5092a1ea92ce48c0aa9ee9476467",
-    "macos-x86_64": "cdd113d8e9dc01ee15efcc8167b9b6a5d433b62cf728e006c8a3b11dee89d6de",
-    "windows-x86_64": "70e2dc755fc6d6f8c22cfe5119ab3291447b7fd546715372eeb2f427d751647f"
+    "macos-aarch64": "0d34ad126450482331ef4cc58d2609c5000a24b1d821d0d2a3155eb9fab924d1",
+    "macos-x86_64": "384ed1e8515806be621b4b8d09e074e3365ad7dc7d287dc25564f057ab0324ee",
+    "windows-x86_64": "4a2436e2672e8296d59db6857823014bf1d6f3fd63e5a8aea629c2d8b6a448df"
   },
   "sizes": {
-    "macos-aarch64": 5904656,
-    "macos-x86_64": 6512462,
-    "windows-x86_64": 4507322
+    "macos-aarch64": 5906062,
+    "macos-x86_64": 6513423,
+    "windows-x86_64": 4508879
   }
 }

@@ -97,8 +97,7 @@ button {
   gap: 7px;
 }
 
-.help-button,
-.theme-button {
+.help-button {
   display: grid;
   width: 34px;
   height: 34px;
@@ -113,6 +112,57 @@ button {
   backdrop-filter: blur(10px);
   transition: color 160ms ease, border-color 160ms ease, background 160ms ease,
     transform 160ms ease;
+}
+
+.theme-switch {
+  display: inline-flex;
+  height: 34px;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid rgba(19, 35, 60, 0.10);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 4px 12px rgba(25, 44, 75, 0.06);
+  backdrop-filter: blur(10px);
+}
+
+.theme-option {
+  display: grid;
+  width: 27px;
+  height: 26px;
+  padding: 0;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  color: #8a97aa;
+  background: transparent;
+  cursor: pointer;
+  transition: color 150ms ease, border-color 150ms ease, background 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.theme-option:hover {
+  color: var(--ink);
+  background: rgba(19, 35, 60, 0.055);
+}
+
+.theme-option.is-active {
+  color: #276fd8;
+  border-color: rgba(47, 123, 255, 0.24);
+  background: rgba(47, 123, 255, 0.13);
+  box-shadow: 0 1px 4px rgba(47, 123, 255, 0.16);
+}
+
+.theme-option:focus-visible {
+  outline: 2px solid var(--internal-ring);
+  outline-offset: 1px;
+}
+
+.theme-option svg {
+  display: block;
+  width: 15px;
+  height: 15px;
 }
 
 .version-button {
@@ -188,15 +238,13 @@ button {
   outline-offset: 2px;
 }
 
-.help-button svg,
-.theme-button svg {
+.help-button svg {
   display: block;
   width: 19px;
   height: 19px;
 }
 
-.help-button:hover,
-.theme-button:hover {
+.help-button:hover {
   color: var(--ink);
   border-color: rgba(19, 35, 60, 0.2);
   background: #fff;
@@ -204,22 +252,9 @@ button {
 }
 
 .help-button:focus-visible,
-.theme-button:focus-visible,
 .help-close:focus-visible {
   outline: 2px solid var(--internal-ring);
   outline-offset: 2px;
-}
-
-.theme-button .theme-icon-sun {
-  display: none;
-}
-
-:root[data-theme="dark"] .theme-button .theme-icon-sun {
-  display: block;
-}
-
-:root[data-theme="dark"] .theme-button .theme-icon-moon {
-  display: none;
 }
 
 .update-banner {
@@ -2060,10 +2095,18 @@ button:disabled {
     align-items: flex-start;
   }
 
-  .help-button,
-  .theme-button {
+  .help-button {
     width: 32px;
     height: 32px;
+  }
+
+  .theme-switch {
+    height: 32px;
+  }
+
+  .theme-option {
+    width: 24px;
+    height: 24px;
   }
 
   .top-actions {
@@ -2113,7 +2156,7 @@ html[data-platform="windows"] .ambient {
 }
 
 html[data-platform="windows"] .help-button,
-html[data-platform="windows"] .theme-button,
+html[data-platform="windows"] .theme-switch,
 html[data-platform="windows"] .version-button,
 html[data-platform="windows"] .card,
 html[data-platform="windows"] .help-backdrop,
@@ -2593,22 +2636,36 @@ html[data-platform="windows"] .toast {
 }
 
 .lan-add input,
-.lan-composer input {
+.lan-composer textarea {
   min-width: 0;
   flex: 1;
-  height: 34px;
-  padding: 0 11px;
   border: 1px solid rgba(19, 35, 60, 0.11);
   border-radius: 9px;
   color: var(--ink);
   background: rgba(255, 255, 255, 0.9);
   font-size: 11.5px;
+  font-family: inherit;
   outline: none;
   transition: border-color 150ms ease, box-shadow 150ms ease;
 }
 
+.lan-add input {
+  height: 34px;
+  padding: 0 11px;
+}
+
+.lan-composer textarea {
+  height: 34px;
+  min-height: 34px;
+  max-height: 110px;
+  padding: 7px 11px;
+  line-height: 1.45;
+  resize: none;
+  overflow-y: hidden;
+}
+
 .lan-add input:focus,
-.lan-composer input:focus {
+.lan-composer textarea:focus {
   border-color: rgba(47, 123, 255, 0.72);
   box-shadow: 0 0 0 3px rgba(47, 123, 255, 0.18);
 }
@@ -2695,9 +2752,11 @@ html[data-platform="windows"] .toast {
 }
 
 .lan-message-body {
+  max-width: 100%;
   font-size: 12px;
   line-height: 1.5;
   overflow-wrap: anywhere;
+  word-break: break-word;
   white-space: pre-wrap;
 }
 
@@ -2728,7 +2787,7 @@ html[data-platform="windows"] .toast {
 
 .lan-composer {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 8px;
   margin-top: 12px;
 }
@@ -3769,7 +3828,7 @@ html[data-platform="windows"] .toast {
 }
 
 :root[data-theme="dark"] .help-button,
-:root[data-theme="dark"] .theme-button,
+:root[data-theme="dark"] .theme-switch,
 :root[data-theme="dark"] .version-button {
   border-color: var(--line);
   color: var(--ink-soft);
@@ -3778,11 +3837,26 @@ html[data-platform="windows"] .toast {
 }
 
 :root[data-theme="dark"] .help-button:hover,
-:root[data-theme="dark"] .theme-button:hover,
 :root[data-theme="dark"] .version-button:hover {
   color: var(--ink);
   border-color: rgba(170, 192, 224, 0.28);
   background: #1b2432;
+}
+
+:root[data-theme="dark"] .theme-option {
+  color: #8190a6;
+}
+
+:root[data-theme="dark"] .theme-option:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+:root[data-theme="dark"] .theme-option.is-active {
+  color: #9dc0ff;
+  border-color: rgba(122, 167, 255, 0.34);
+  background: rgba(93, 147, 255, 0.2);
+  box-shadow: 0 0 0 1px rgba(122, 167, 255, 0.08);
 }
 
 :root[data-theme="dark"] .version-button.has-update {
@@ -4309,14 +4383,14 @@ html[data-platform="windows"] .toast {
 }
 
 :root[data-theme="dark"] .lan-add input,
-:root[data-theme="dark"] .lan-composer input {
+:root[data-theme="dark"] .lan-composer textarea {
   color: var(--ink);
   border-color: var(--line);
   background: rgba(255, 255, 255, 0.055);
 }
 
 :root[data-theme="dark"] .lan-add input:focus,
-:root[data-theme="dark"] .lan-composer input:focus {
+:root[data-theme="dark"] .lan-composer textarea:focus {
   border-color: rgba(122, 167, 255, 0.85);
   box-shadow: 0 0 0 3px rgba(93, 147, 255, 0.22);
 }

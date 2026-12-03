@@ -29,7 +29,8 @@ const stopProxiesBtn = document.getElementById("stopProxies");
 const demoInternalDns = document.getElementById("demoInternalDns");
 const demoExternalDns = document.getElementById("demoExternalDns");
 const helpBtn = document.getElementById("helpBtn");
-const themeBtn = document.getElementById("themeBtn");
+const themeSwitch = document.querySelector(".theme-switch");
+const themeOptions = Array.from(document.querySelectorAll(".theme-option[data-theme-mode]"));
 const helpModal = document.getElementById("helpModal");
 const helpClose = document.getElementById("helpClose");
 const helpDialog = helpModal.querySelector(".help-dialog");
@@ -159,7 +160,7 @@ let updateBusy = false;
 let updateInstallBusy = false;
 let updateInstallLink = null;
 let updateSource = readStorage("dualdns.updateSource", "auto");
-let currentVersion = "1.2.11";
+let currentVersion = "1.2.12";
 let currentPlatformLabel = "";
 let dismissedUpdate = readStorage("dualdns.dismissedUpdate", "");
 let currentView = "browser";
@@ -216,35 +217,64 @@ function writeStorage(key, value) {
 }
 
 const themeMedia = window.matchMedia?.("(prefers-color-scheme: dark)");
+const THEME_MODE_KEY = "dual-dns-theme-mode";
 
 function activeTheme() {
   return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
 }
 
-function applyTheme(theme, persist) {
+function systemTheme() {
+  return themeMedia?.matches ? "dark" : "light";
+}
+
+function themeMode() {
+  const stored = readStorage(THEME_MODE_KEY, "");
+  if (stored === "system" || stored === "light" || stored === "dark") return stored;
+  const legacy = readStorage("dual-dns-theme", "");
+  if (legacy === "light" || legacy === "dark") {
+    writeStorage(THEME_MODE_KEY, legacy);
+    return legacy;
+  }
+  return "system";
+}
+
+function resolvedTheme(mode) {
+  return mode === "system" ? systemTheme() : mode;
+}
+
+function applyTheme(mode, persist) {
+  const theme = resolvedTheme(mode);
   const dark = theme === "dark";
   const root = document.documentElement;
   root.dataset.theme = dark ? "dark" : "light";
-  root.dataset.themeSource = persist ? "manual" : "system";
+  root.dataset.themeMode = mode;
+  root.dataset.themeSource = mode === "system" ? "system" : "manual";
   const colorScheme = document.querySelector('meta[name="color-scheme"]');
   if (colorScheme) colorScheme.content = dark ? "dark" : "light";
   invoke?.("set_window_theme", { dark }).catch(() => {});
-  if (persist) writeStorage("dual-dns-theme", dark ? "dark" : "light");
-  const nextLabel = dark ? "切换到日间模式" : "切换到夜间模式";
-  themeBtn.setAttribute("aria-label", nextLabel);
-  themeBtn.title = nextLabel;
-  themeBtn.setAttribute("aria-pressed", dark ? "true" : "false");
+  if (persist) writeStorage(THEME_MODE_KEY, mode);
+  themeOptions.forEach((button) => {
+    const active = button.dataset.themeMode === mode;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  const label = mode === "system"
+    ? `跟随系统（当前${dark ? "夜间" : "日间"}）`
+    : `${dark ? "夜间" : "日间"}模式`;
+  themeSwitch?.setAttribute("aria-label", `外观模式：${label}`);
   refreshAccents();
 }
 
 function initTheme() {
-  applyTheme(activeTheme(), readStorage("dual-dns-theme", "") === activeTheme());
-  themeBtn.addEventListener("click", () => {
-    applyTheme(activeTheme() === "dark" ? "light" : "dark", true);
+  applyTheme(themeMode(), false);
+  themeOptions.forEach((button) => {
+    button.addEventListener("click", () => {
+      applyTheme(button.dataset.themeMode, true);
+    });
   });
   themeMedia?.addEventListener("change", (event) => {
-    if (readStorage("dual-dns-theme", "")) return;
-    applyTheme(event.matches ? "dark" : "light", false);
+    if (themeMode() !== "system") return;
+    applyTheme("system", false);
   });
 }
 
@@ -1085,8 +1115,8 @@ function renderLanTargets() {
   lanMessageInput.placeholder = !peer
     ? "先选择上面的同事"
     : online
-      ? "输入消息，回车发送；可直接粘贴图片"
-      : "对方状态暂不可用，仍可尝试发送；失败会提示";
+      ? "输入消息，回车发送；Shift+回车换行，可直接粘贴图片"
+      : "对方状态暂不可用，仍可尝试发送；Shift+回车换行";
   lanClearMessages.disabled = !peer || lanActionBusy;
   lanAddIp.disabled = privateMode;
   lanAddBtn.disabled = lanActionBusy || privateMode;
@@ -1966,6 +1996,15 @@ function setLanSendState(state) {
   renderLanTargets();
 }
 
+function resizeLanMessageInput() {
+  const maxHeight = 110;
+  lanMessageInput.style.height = "auto";
+  const height = Math.max(34, Math.min(lanMessageInput.scrollHeight, maxHeight));
+  lanMessageInput.style.height = `${height}px`;
+  lanMessageInput.style.overflowY =
+    lanMessageInput.scrollHeight > maxHeight ? "auto" : "hidden";
+}
+
 async function sendLanMessage() {
   if (lanActionBusy || lanSendState !== "idle") return;
   const peer = selectedLanPeer();
@@ -1988,6 +2027,7 @@ async function sendLanMessage() {
   try {
     await invoke("lan_send_message", { peerId: peer.id, text });
     lanMessageInput.value = "";
+    resizeLanMessageInput();
     lanMessageSignature = "";
     setLanSendState("success");
     await refreshLan({ silent: true });
@@ -2614,11 +2654,12 @@ lanAddIp.addEventListener("keydown", (event) => {
 });
 lanSendMessage.addEventListener("click", sendLanMessage);
 lanMessageInput.addEventListener("keydown", (event) => {
-  if (event.key === "Enter") {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     sendLanMessage();
   }
 });
+lanMessageInput.addEventListener("input", resizeLanMessageInput);
 lanMessageInput.addEventListener("paste", (event) => {
   const items = Array.from(event.clipboardData?.items || []);
   let images = items

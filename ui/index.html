@@ -14,35 +14,59 @@
 
     <main class="app">
       <div class="top-actions">
-        <button
-          class="theme-button"
-          id="themeBtn"
-          type="button"
-          aria-label="切换到夜间模式"
-          title="切换到夜间模式"
-          aria-pressed="false"
-        >
-          <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              d="M20.2 14.2A8.2 8.2 0 0 1 9.8 3.8 8.3 8.3 0 1 0 20.2 14.2Z"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.7"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-          <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.7" />
-            <path
-              d="M12 2.6v2M12 19.4v2M2.6 12h2M19.4 12h2M5.4 5.4l1.4 1.4M17.2 17.2l1.4 1.4M18.6 5.4l-1.4 1.4M6.8 17.2l-1.4 1.4"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.7"
-              stroke-linecap="round"
-            />
-          </svg>
-        </button>
+        <div class="theme-switch" role="group" aria-label="外观模式">
+          <button
+            class="theme-option"
+            type="button"
+            data-theme-mode="system"
+            aria-label="跟随系统外观"
+            title="跟随系统"
+            aria-pressed="true"
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <rect x="2.5" y="3.5" width="15" height="10.5" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.5" />
+              <path d="M7 17h6M10 14v3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+          </button>
+          <button
+            class="theme-option"
+            type="button"
+            data-theme-mode="light"
+            aria-label="日间模式"
+            title="日间"
+            aria-pressed="false"
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <circle cx="10" cy="10" r="3.4" fill="none" stroke="currentColor" stroke-width="1.5" />
+              <path
+                d="M10 2.4v1.6M10 16v1.6M2.4 10h1.6M16 10h1.6M4.6 4.6l1.1 1.1M14.3 14.3l1.1 1.1M15.4 4.6l-1.1 1.1M5.7 14.3l-1.1 1.1"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+              />
+            </svg>
+          </button>
+          <button
+            class="theme-option"
+            type="button"
+            data-theme-mode="dark"
+            aria-label="夜间模式"
+            title="夜间"
+            aria-pressed="false"
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path
+                d="M16.8 11.7A6.9 6.9 0 0 1 8.3 3.2 7 7 0 1 0 16.8 11.7Z"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+        </div>
 
         <button
           class="version-button"
@@ -54,7 +78,7 @@
           title="检查更新"
         >
           <span class="version-dot" id="versionDot"></span>
-          <span id="versionLabel">v1.2.11</span>
+          <span id="versionLabel">v1.2.12</span>
           <svg class="version-refresh" viewBox="0 0 16 16" aria-hidden="true">
             <path
               d="M13 8a5 5 0 1 1-1.46-3.54M13 3v3.2H9.8"
@@ -442,14 +466,14 @@
             <div class="lan-empty">选择上面的同事后，这里会显示你们的消息和文件。</div>
           </div>
           <div class="lan-composer">
-            <input
+            <textarea
               id="lanMessageInput"
-              type="text"
+              rows="1"
               autocomplete="off"
-              maxlength="2000"
-              placeholder="输入消息，回车发送"
+              maxlength="10000"
+              placeholder="输入消息，回车发送，Shift+回车换行；可直接粘贴图片"
               aria-label="消息内容"
-            />
+            ></textarea>
             <button class="lan-attach-btn" id="lanPickFiles" type="button" title="发送图片或文件" aria-label="发送图片或文件">
               <svg viewBox="0 0 20 20" aria-hidden="true">
                 <path d="M13.8 6.2 8.2 11.8a2.1 2.1 0 0 0 3 3l5.4-5.4a3.6 3.6 0 0 0-5.1-5.1L5.8 9.9a5 5 0 0 0 7.1 7.1l4.3-4.3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
@@ -497,6 +521,18 @@
               <li>点“打开内网”“打开外网”或“同时打开内网 + 外网”。</li>
               <li>之后都在弹出的浏览器窗口里操作，不要再点桌面上的 Chrome 图标。内网窗口需要能访问内网 DNS；不在公司网络时请先连 VPN。</li>
             </ol>
+          </section>
+
+          <section class="help-section">
+            <h3>界面与主题</h3>
+            <p>
+              应用默认跟随 macOS / Windows 的系统浅色或深色外观。系统切换外观时，界面和窗口边框会自动同步，无需重启。
+            </p>
+            <ul class="help-list">
+              <li>右上角提供“跟随系统 / 日间 / 夜间”三个选项，当前模式会高亮显示。</li>
+              <li>选择日间或夜间后会固定该主题；选择“跟随系统”即可恢复自动同步。选择会被记住。</li>
+              <li>从旧版本升级时，之前保存的日间 / 夜间选择会继续保留，不会被重置。</li>
+            </ul>
           </section>
 
           <section class="help-section">
@@ -560,7 +596,8 @@ const info = window.__DUALDNS_ENV__;
               <li>点同事右侧的“备注”可以为对方起一个本机备注名。备注只保存在你的电脑上，不会修改对方名称；列表、搜索、聊天标题和通知都会优先显示备注名。</li>
               <li>收到新消息或文件时，对应同事的名称旁会出现红色未读数字；打开该同事的聊天后自动清除。</li>
               <li>公司 Wi-Fi 开启 AP 隔离 / 客户端隔离时，设备之间无法互访，自动发现会失败；可以尝试让同事把 IP 发给你后手动添加。</li>
-              <li>点击同事进入聊天后，消息和文件都在同一个时间线里。输入框右侧的回形针可以一次选择图片或文件发送，也可以直接把文件拖进窗口。</li>
+              <li>点击同事进入聊天后，消息和文件都在同一个时间线里。消息框支持多行：Enter 发送，Shift+Enter 换行；输入框会自动增高，超过约 5 行后在框内滚动。单条文字最长 10000 字，长段落和长 URL 会完整换行。</li>
+              <li>输入框右侧的回形针可以一次选择图片或文件发送，也可以直接把文件拖进窗口。</li>
               <li>点击“发送”后，按钮会先显示加载动画，成功后切换为绿色对号，再恢复为“发送”；成功提示不再使用右下角弹窗打断操作。</li>
               <li>聊天输入框支持直接粘贴图片（⌘V / Ctrl+V），图片会在会话里显示缩略图，点击可以放大预览。</li>
               <li>收到的文件会先暂存，点“保存”后才会进入下载目录：macOS 为 <code>~/Downloads/DualDNS Transfers</code>，Windows 为 <code>%USERPROFILE%\Downloads\DualDNS Transfers</code>。保存或忽略后，这条文件消息仍会保留在当前会话里，直到你主动清空该会话。</li>
@@ -895,7 +932,7 @@ const info = window.__DUALDNS_ENV__;
           <div class="update-toolbar">
             <div class="update-current">
               <span class="update-label">当前版本</span>
-              <strong id="updateCurrentVersion">v1.2.11</strong>
+              <strong id="updateCurrentVersion">v1.2.12</strong>
             </div>
             <label class="update-source" for="updateSource">
               <span class="update-label">更新源</span>
@@ -935,7 +972,7 @@ const info = window.__DUALDNS_ENV__;
             <div class="update-result-head">
               <div>
                 <span class="update-label">最新版本</span>
-                <strong id="updateLatest">v1.2.11</strong>
+                <strong id="updateLatest">v1.2.12</strong>
               </div>
               <span class="update-badge" id="updateBadge">有新版本</span>
             </div>

@@ -1,6 +1,6 @@
 [package]
 name = "dual-dns-browser"
-version = "1.2.11"
+version = "1.2.12"
 description = "DualDNS Browser"
 authors = ["DualDNS"]
 edition = "2021"

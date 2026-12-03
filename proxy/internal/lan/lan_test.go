@@ -313,6 +313,48 @@ func TestHiddenModeRejectsMessagesFromUnlistedPeers(t *testing.T) {
 	}
 }
 
+func TestIncomingMessagePreservesLongMultilineText(t *testing.T) {
+	service, err := newService(t.TempDir(), defaultHTTPPort, defaultUDPPort, "test")
+	if err != nil {
+		t.Fatalf("newService: %v", err)
+	}
+	text := strings.Repeat("这是一段较长的聊天消息。", 400) + "\n第二行"
+	if len([]rune(text)) <= 2000 {
+		t.Fatalf("test message length = %d, want more than the old limit", len([]rune(text)))
+	}
+	payload, err := json.Marshal(map[string]any{
+		"fromId":       "55667788",
+		"fromName":     "发送方",
+		"fromIp":       "192.168.2.55",
+		"fromPort":     18190,
+		"fromToken":    strings.Repeat("b", 32),
+		"fromPlatform": "darwin",
+		"fromRelease":  "1.2.11",
+		"text":         text,
+	})
+	if err != nil {
+		t.Fatalf("marshal message: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/__ddb/lan/incoming-message", bytes.NewReader(payload))
+	req.RemoteAddr = "192.168.2.55:51234"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-DDB-App", appTag)
+	req.Header.Set("X-DDB-Token", service.token)
+	result := httptest.NewRecorder()
+	service.routes().ServeHTTP(result, req)
+	if result.Code != http.StatusOK {
+		t.Fatalf("message status = %d, want 200: %s", result.Code, result.Body.String())
+	}
+	service.mu.RLock()
+	defer service.mu.RUnlock()
+	if len(service.messages) != 1 {
+		t.Fatalf("stored messages = %d, want 1", len(service.messages))
+	}
+	if service.messages[0].Text != text {
+		t.Fatalf("stored text length = %d, want %d", len([]rune(service.messages[0].Text)), len([]rune(text)))
+	}
+}
+
 func TestPrivacyPersistsAndFiltersSnapshot(t *testing.T) {
 	dataDir := t.TempDir()
 	service, err := newService(dataDir, defaultHTTPPort, defaultUDPPort, "test")

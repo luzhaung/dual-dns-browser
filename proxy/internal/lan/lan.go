@@ -36,7 +36,7 @@ const (
 	peerOnlineWindow  = 35 * time.Second
 	peerKeepWindow    = 10 * time.Minute
 	maxMessages       = 300
-	maxMessageRunes   = 2000
+	maxMessageRunes   = 10000
 	maxNameRunes      = 32
 	maxPeers          = 200
 	maxHistoryFiles   = 300

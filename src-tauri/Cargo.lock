@@ -869,11 +869,12 @@ dependencies = [
 
 [[package]]
 name = "dual-dns-browser"
-version = "1.2.12"
+version = "1.2.13"
 dependencies = [
  "base64 0.22.1",
  "objc2",
  "objc2-app-kit",
+ "objc2-foundation",
  "serde",
  "serde_json",
  "sha2",

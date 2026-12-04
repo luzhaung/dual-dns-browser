@@ -160,7 +160,7 @@ let updateBusy = false;
 let updateInstallBusy = false;
 let updateInstallLink = null;
 let updateSource = readStorage("dualdns.updateSource", "auto");
-let currentVersion = "1.2.12";
+let currentVersion = "1.2.13";
 let currentPlatformLabel = "";
 let dismissedUpdate = readStorage("dualdns.dismissedUpdate", "");
 let currentView = "browser";
@@ -218,6 +218,8 @@ function writeStorage(key, value) {
 
 const themeMedia = window.matchMedia?.("(prefers-color-scheme: dark)");
 const THEME_MODE_KEY = "dual-dns-theme-mode";
+const THEME_SYNC_DELAYS = [0, 80, 250, 700];
+let themeRequestId = 0;
 
 function activeTheme() {
   return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
@@ -242,8 +244,7 @@ function resolvedTheme(mode) {
   return mode === "system" ? systemTheme() : mode;
 }
 
-function applyTheme(mode, persist) {
-  const theme = resolvedTheme(mode);
+function paintTheme(mode, theme) {
   const dark = theme === "dark";
   const root = document.documentElement;
   root.dataset.theme = dark ? "dark" : "light";
@@ -251,8 +252,6 @@ function applyTheme(mode, persist) {
   root.dataset.themeSource = mode === "system" ? "system" : "manual";
   const colorScheme = document.querySelector('meta[name="color-scheme"]');
   if (colorScheme) colorScheme.content = dark ? "dark" : "light";
-  invoke?.("set_window_theme", { dark }).catch(() => {});
-  if (persist) writeStorage(THEME_MODE_KEY, mode);
   themeOptions.forEach((button) => {
     const active = button.dataset.themeMode === mode;
     button.classList.toggle("is-active", active);
@@ -265,6 +264,40 @@ function applyTheme(mode, persist) {
   refreshAccents();
 }
 
+function refreshSystemTheme(requestId) {
+  if (requestId !== themeRequestId || themeMode() !== "system") return;
+  const theme = systemTheme();
+  if (theme !== activeTheme()) paintTheme("system", theme);
+}
+
+function applyTheme(mode, persist, themeOverride) {
+  const requestId = ++themeRequestId;
+  const theme = themeOverride || resolvedTheme(mode);
+  paintTheme(mode, theme);
+  if (persist) writeStorage(THEME_MODE_KEY, mode);
+  if (invoke) {
+    invoke("set_window_theme", { mode })
+      .then((state) => {
+        if (requestId !== themeRequestId || themeMode() !== mode) return;
+        if (state?.theme === "dark" || state?.theme === "light") {
+          if (state.theme !== activeTheme()) paintTheme(mode, state.theme);
+        }
+        if (mode === "system") {
+          THEME_SYNC_DELAYS.forEach((delay) => {
+            window.setTimeout(() => refreshSystemTheme(requestId), delay);
+          });
+        }
+      })
+      .catch(() => {});
+  }
+}
+
+function notifyThemeChanged(theme) {
+  if (themeMode() !== "system") return;
+  const resolved = theme === "dark" || theme?.dark === true ? "dark" : "light";
+  applyTheme("system", false, resolved);
+}
+
 function initTheme() {
   applyTheme(themeMode(), false);
   themeOptions.forEach((button) => {
@@ -274,8 +307,11 @@ function initTheme() {
   });
   themeMedia?.addEventListener("change", (event) => {
     if (themeMode() !== "system") return;
-    applyTheme("system", false);
+    applyTheme("system", false, event.matches ? "dark" : "light");
   });
+  window.__TAURI__?.event?.listen?.("tauri://theme-changed", (event) => {
+    notifyThemeChanged(event.payload);
+  }).catch(() => {});
 }
 
 function readLanNotes() {
@@ -2768,7 +2804,7 @@ function notifyUiReady() {
   if (!invoke) return;
   const send = () => {
     window.setTimeout(
-      () => invoke("ui_ready", { dark: activeTheme() === "dark" }).catch(() => {}),
+      () => invoke("ui_ready", { mode: themeMode() }).catch(() => {}),
       80,
     );
   };

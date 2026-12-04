@@ -1696,12 +1696,33 @@ fn quit_app(app: &AppHandle) {
     app.exit(0);
 }
 
+#[derive(Serialize)]
+struct WindowThemeState {
+    mode: String,
+    theme: String,
+    dark: bool,
+}
+
+fn normalize_theme_mode(mode: Option<String>, dark: Option<bool>) -> Result<String, String> {
+    match mode.as_deref() {
+        Some("system") => Ok("system".to_string()),
+        Some("dark") => Ok("dark".to_string()),
+        Some("light") => Ok("light".to_string()),
+        Some(other) => Err(format!("未知的外观模式: {other}")),
+        None => Ok(match dark {
+            Some(true) => "dark".to_string(),
+            Some(false) => "light".to_string(),
+            None => "system".to_string(),
+        }),
+    }
+}
+
 #[tauri::command]
-fn ui_ready(app: AppHandle, dark: Option<bool>) {
+fn ui_ready(app: AppHandle, mode: Option<String>, dark: Option<bool>) {
     let state = app.state::<AppState>();
     state.ui_ready.store(true, Ordering::SeqCst);
-    if let Some(dark) = dark {
-        let _ = apply_window_theme(&app, dark);
+    if let Ok(mode) = normalize_theme_mode(mode, dark) {
+        let _ = apply_window_theme(&app, &mode);
     }
     if !state.hidden_by_user.load(Ordering::SeqCst) {
         show_main_window(&app);
@@ -1709,54 +1730,112 @@ fn ui_ready(app: AppHandle, dark: Option<bool>) {
     prewarm_proxies(app.clone());
 }
 
-fn apply_window_theme(app: &AppHandle, dark: bool) -> Result<(), String> {
+fn apply_window_theme(app: &AppHandle, mode: &str) -> Result<WindowThemeState, String> {
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| "主窗口不存在".to_string())?;
-    let theme = if dark {
-        tauri::Theme::Dark
-    } else {
-        tauri::Theme::Light
+    let preferred_dark = match mode {
+        "system" => None,
+        "dark" => Some(true),
+        "light" => Some(false),
+        other => return Err(format!("未知的外观模式: {other}")),
     };
-    let _ = window
-        .set_theme(Some(theme))
-        .map_err(|error| format!("设置窗口主题失败: {error}"));
     #[cfg(target_os = "macos")]
     {
+        let dark = apply_native_window_theme(&window, preferred_dark)?;
+        Ok(WindowThemeState {
+            mode: mode.to_string(),
+            theme: if dark { "dark" } else { "light" }.to_string(),
+            dark,
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let preferred_theme = preferred_dark.map(|dark| {
+            if dark {
+                tauri::Theme::Dark
+            } else {
+                tauri::Theme::Light
+            }
+        });
+        window
+            .set_theme(preferred_theme)
+            .map_err(|error| format!("设置窗口主题失败: {error}"))?;
+        let dark = match preferred_dark {
+            Some(dark) => dark,
+            None => window
+                .theme()
+                .map(|theme| theme == tauri::Theme::Dark)
+                .unwrap_or(false),
+        };
         let _ = window.set_background_color(Some(if dark {
             tauri::window::Color(11, 16, 24, 255)
         } else {
             tauri::window::Color(244, 246, 250, 255)
         }));
-        apply_native_window_theme(&window, dark)?;
+        Ok(WindowThemeState {
+            mode: mode.to_string(),
+            theme: if dark { "dark" } else { "light" }.to_string(),
+            dark,
+        })
     }
-    Ok(())
 }
 
 #[cfg(target_os = "macos")]
-fn apply_native_window_theme(window: &tauri::WebviewWindow, dark: bool) -> Result<(), String> {
+fn apply_native_window_theme(
+    window: &tauri::WebviewWindow,
+    preferred_dark: Option<bool>,
+) -> Result<bool, String> {
+    use objc2::MainThreadMarker;
     use objc2_app_kit::{
         NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
-        NSColor, NSWindow,
+        NSApplication, NSColor, NSWindow, NSWindowButton,
     };
+    use objc2_foundation::NSString;
 
     let ns_window = window
         .ns_window()
-        .map_err(|error| format!("获取原生窗口失败: {error}"))? as *mut NSWindow;
+        .map_err(|error| format!("获取原生窗口失败: {error}"))?
+        as *mut NSWindow;
     if ns_window.is_null() {
         return Err("获取原生窗口失败: 空指针".to_string());
     }
     unsafe {
-        let name = if dark {
-            NSAppearanceNameDarkAqua
-        } else {
-            NSAppearanceNameAqua
-        };
         let ns_window = &*ns_window;
-        let appearance = NSAppearance::appearanceNamed(name);
+        let appearance = preferred_dark.and_then(|dark| {
+            let name = if dark {
+                NSAppearanceNameDarkAqua
+            } else {
+                NSAppearanceNameAqua
+            };
+            NSAppearance::appearanceNamed(name)
+        });
+        let mtm = MainThreadMarker::new().ok_or_else(|| "当前不在主线程".to_string())?;
+        let ns_app = NSApplication::sharedApplication(mtm);
+        NSAppearanceCustomization::setAppearance(&*ns_app, appearance.as_deref());
         NSAppearanceCustomization::setAppearance(ns_window, appearance.as_deref());
+        if let Some(button) = ns_window.standardWindowButton(NSWindowButton::CloseButton) {
+            if let Some(titlebar) = button.superview() {
+                NSAppearanceCustomization::setAppearance(&*titlebar, appearance.as_deref());
+                if let Some(container) = titlebar.superview() {
+                    NSAppearanceCustomization::setAppearance(&*container, appearance.as_deref());
+                }
+            }
+        }
+        let dark = preferred_dark.unwrap_or_else(|| {
+            ns_window
+                .effectiveAppearance()
+                .name()
+                .to_string()
+                .contains("Dark")
+        });
         let background = if dark {
-            NSColor::colorWithSRGBRed_green_blue_alpha(11.0 / 255.0, 16.0 / 255.0, 24.0 / 255.0, 1.0)
+            NSColor::colorWithSRGBRed_green_blue_alpha(
+                11.0 / 255.0,
+                16.0 / 255.0,
+                24.0 / 255.0,
+                1.0,
+            )
         } else {
             NSColor::colorWithSRGBRed_green_blue_alpha(
                 244.0 / 255.0,
@@ -1766,14 +1845,47 @@ fn apply_native_window_theme(window: &tauri::WebviewWindow, dark: bool) -> Resul
             )
         };
         ns_window.setBackgroundColor(Some(&background));
+        window
+            .with_webview(move |webview| {
+                use objc2::runtime::AnyObject;
+
+                let webview = webview.inner().cast::<AnyObject>();
+                let selector = objc2::sel!(setUnderPageBackgroundColor:);
+                let supported: bool = objc2::msg_send![webview, respondsToSelector: selector];
+                if supported {
+                    let key = NSString::from_str("underPageBackgroundColor");
+                    let background = if dark {
+                        NSColor::colorWithSRGBRed_green_blue_alpha(
+                            11.0 / 255.0,
+                            16.0 / 255.0,
+                            24.0 / 255.0,
+                            1.0,
+                        )
+                    } else {
+                        NSColor::colorWithSRGBRed_green_blue_alpha(
+                            244.0 / 255.0,
+                            246.0 / 255.0,
+                            250.0 / 255.0,
+                            1.0,
+                        )
+                    };
+                    let _: () = objc2::msg_send![webview, setValue: &*background, forKey: &*key];
+                }
+            })
+            .map_err(|error| format!("设置 WebView 背景失败: {error}"))?;
         ns_window.invalidateShadow();
+        Ok(dark)
     }
-    Ok(())
 }
 
 #[tauri::command]
-fn set_window_theme(app: AppHandle, dark: bool) -> Result<(), String> {
-    apply_window_theme(&app, dark)
+fn set_window_theme(
+    app: AppHandle,
+    mode: Option<String>,
+    dark: Option<bool>,
+) -> Result<WindowThemeState, String> {
+    let mode = normalize_theme_mode(mode, dark)?;
+    apply_window_theme(&app, &mode)
 }
 
 #[tauri::command]

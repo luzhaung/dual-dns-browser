@@ -1,21 +1,21 @@
 {
-  "version": "1.2.12",
-  "published_at": "2026-12-03T08:17:00.953Z",
-  "notes": "## v1.2.12\n\n修复局域网聊天长文字被截断的问题，并完善系统主题的自动跟随。\n\n- 聊天输入框改为可自动增高的多行输入：Enter 发送，Shift+Enter 换行，超过约 5 行后在输入框内滚动。\n- 单条文字消息上限从 2000 字提高到 10000 字；长段落和长 URL 会在消息气泡内完整换行，不再被裁切。\n- 夜间模式默认跟随 macOS / Windows 的系统外观，系统切换浅色或深色时应用会自动同步。\n- 右上角改为“跟随系统 / 日间 / 夜间”三选一开关，当前模式有明确高亮；选择会记住，切回“跟随系统”即可恢复自动同步。\n- 升级后保留旧版本的日间 / 夜间选择，不会被重置。",
-  "release_page": "https://github.com/luzhaung/dual-dns-browser/releases/tag/v1.2.12",
+  "version": "1.2.13",
+  "published_at": "2026-12-04T11:50:31.249Z",
+  "notes": "## v1.2.13\n\n修复 macOS 暗色模式下窗口标题栏和外边框仍显示浅色的问题。\n\n- 同步 WKWebView 的底层页面背景色，标题栏、窗口外框和页面背景在夜间模式下保持一致。\n- 切换“跟随系统 / 日间 / 夜间”时，原生标题栏与页面主题实时同步，无需重启应用。\n- 修复系统切换外观后，标题栏偶发仍停留在上一次主题的问题。\n- 不改动内外网 DNS、代理和局域网快传逻辑。",
+  "release_page": "https://github.com/luzhaung/dual-dns-browser/releases/tag/v1.2.13",
   "downloads": {
-    "macos-aarch64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.12/DualDNS-Browser-1.2.12-macOS-AppleSilicon.dmg",
-    "macos-x86_64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.12/DualDNS-Browser-1.2.12-macOS-Intel.dmg",
-    "windows-x86_64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.12/DualDNS-Browser-1.2.12-Windows-x64-Setup.exe"
+    "macos-aarch64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.13/DualDNS-Browser-1.2.13-macOS-AppleSilicon.dmg",
+    "macos-x86_64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.13/DualDNS-Browser-1.2.13-macOS-Intel.dmg",
+    "windows-x86_64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.13/DualDNS-Browser-1.2.13-Windows-x64-Setup.exe"
   },
   "checksums": {
-    "macos-aarch64": "0d34ad126450482331ef4cc58d2609c5000a24b1d821d0d2a3155eb9fab924d1",
-    "macos-x86_64": "384ed1e8515806be621b4b8d09e074e3365ad7dc7d287dc25564f057ab0324ee",
-    "windows-x86_64": "4a2436e2672e8296d59db6857823014bf1d6f3fd63e5a8aea629c2d8b6a448df"
+    "macos-aarch64": "5104f2a63b7051dfb6b4cc7ddcc56973bd92698a8eb6799ba6c2e2709574084d",
+    "macos-x86_64": "fecadae54bfce23aa4cb3f0a46be88b4ed66a209ff9afe8004b2b695d0aabcbb",
+    "windows-x86_64": "d19e6a027f57e41b75951bfbec0a42da4d5d6a7ad14b358ba75efefce014a888"
   },
   "sizes": {
-    "macos-aarch64": 5906062,
-    "macos-x86_64": 6513423,
-    "windows-x86_64": 4508879
+    "macos-aarch64": 5908704,
+    "macos-x86_64": 6515588,
+    "windows-x86_64": 4513186
   }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "dual-dns-browser"
-version = "1.2.12"
+version = "1.2.13"
 description = "DualDNS Browser"
 authors = ["DualDNS"]
 edition = "2021"
@@ -30,10 +30,17 @@ ureq = { version = "2.12", default-features = false, features = ["native-tls", "
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
   "std",
+  "NSApplication",
   "NSAppearance",
+  "NSButton",
   "NSColor",
+  "NSControl",
   "NSResponder",
   "NSWindow",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSString",
 ] }
 
 [profile.release]

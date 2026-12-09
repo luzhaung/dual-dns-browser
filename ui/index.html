@@ -78,7 +78,7 @@
           title="检查更新"
         >
           <span class="version-dot" id="versionDot"></span>
-          <span id="versionLabel">v1.2.13</span>
+          <span id="versionLabel">v1.2.14</span>
           <svg class="version-refresh" viewBox="0 0 16 16" aria-hidden="true">
             <path
               d="M13 8a5 5 0 1 1-1.46-3.54M13 3v3.2H9.8"
@@ -932,7 +932,7 @@ const info = window.__DUALDNS_ENV__;
           <div class="update-toolbar">
             <div class="update-current">
               <span class="update-label">当前版本</span>
-              <strong id="updateCurrentVersion">v1.2.13</strong>
+              <strong id="updateCurrentVersion">v1.2.14</strong>
             </div>
             <label class="update-source" for="updateSource">
               <span class="update-label">更新源</span>
@@ -972,7 +972,7 @@ const info = window.__DUALDNS_ENV__;
             <div class="update-result-head">
               <div>
                 <span class="update-label">最新版本</span>
-                <strong id="updateLatest">v1.2.13</strong>
+                <strong id="updateLatest">v1.2.14</strong>
               </div>
               <span class="update-badge" id="updateBadge">有新版本</span>
             </div>
@@ -1016,11 +1016,81 @@ const info = window.__DUALDNS_ENV__;
               点击“立即更新到 vX”后会校验 SHA256，应用自动退出并重启完成更新；DNS 配置和浏览器登录状态会保留。
             </p>
           </div>
+
+          <div class="update-log-tools">
+            <button class="update-log-toggle" id="updateLogToggle" type="button">查看更新日志</button>
+            <button class="update-log-folder" id="updateLogFolder" type="button">打开日志文件夹</button>
+          </div>
+          <div class="update-log-panel" id="updateLogPanel" hidden>
+            <div class="update-log-path" id="updateLogPath"></div>
+            <pre class="update-log-content" id="updateLogContent"></pre>
+          </div>
         </div>
 
         <footer class="help-foot">
           <span>Gitee 国内源 · GitHub 国外源</span>
           <span id="updatePlatform">当前平台：—</span>
+        </footer>
+      </section>
+    </div>
+
+    <div class="help-backdrop" id="pendingUpdateModal" hidden>
+      <section
+        class="help-dialog pending-update-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pendingUpdateTitle"
+        tabindex="-1"
+      >
+        <header class="help-head">
+          <div>
+            <div class="section-kicker">UPDATE CHECK</div>
+            <h2 id="pendingUpdateTitle">更新似乎未完成</h2>
+          </div>
+          <button
+            class="help-close"
+            id="pendingUpdateClose"
+            type="button"
+            aria-label="关闭更新提示"
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="m5 5 10 10M15 5 5 15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+          </button>
+        </header>
+        <div class="help-body pending-update-body">
+          <p class="pending-update-lead" id="pendingUpdateLead">
+            上次更新没有安装成功，当前运行的仍是旧版本。请手动下载安装包覆盖安装。
+          </p>
+          <div class="pending-update-versions">
+            <div>
+              <span>目标版本</span>
+              <strong id="pendingUpdateTarget">—</strong>
+            </div>
+            <div>
+              <span>当前版本</span>
+              <strong id="pendingUpdateCurrent">—</strong>
+            </div>
+          </div>
+          <p class="pending-update-hint">
+            如果安装包被安全软件拦截，或安装器没有正常启动，可以打开更新日志查看原因。
+          </p>
+          <div class="pending-update-path" id="pendingUpdateLogPath">—</div>
+          <div class="pending-update-actions">
+            <button class="update-log-folder" id="pendingUpdateLogFolder" type="button">
+              打开日志文件夹
+            </button>
+            <button class="update-log-toggle" id="pendingUpdateViewLog" type="button">
+              查看日志
+            </button>
+            <button class="pending-update-dismiss" id="pendingUpdateDismiss" type="button">
+              稍后处理
+            </button>
+          </div>
+        </div>
+        <footer class="help-foot">
+          <span>更新标记会保留到新版本安装成功</span>
+          <span>也可以从“检查更新”重新安装</span>
         </footer>
       </section>
     </div>

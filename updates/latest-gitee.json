@@ -1,21 +1,21 @@
 {
-  "version": "1.2.13",
-  "published_at": "2026-12-04T11:50:31.250Z",
-  "notes": "## v1.2.13\n\n修复 macOS 暗色模式下窗口标题栏和外边框仍显示浅色的问题。\n\n- 同步 WKWebView 的底层页面背景色，标题栏、窗口外框和页面背景在夜间模式下保持一致。\n- 切换“跟随系统 / 日间 / 夜间”时，原生标题栏与页面主题实时同步，无需重启应用。\n- 修复系统切换外观后，标题栏偶发仍停留在上一次主题的问题。\n- 不改动内外网 DNS、代理和局域网快传逻辑。",
-  "release_page": "https://gitee.com/phpbest/dual-dns-browser/releases/tag/v1.2.13",
+  "version": "1.2.14",
+  "published_at": "2026-12-09T02:59:05.296Z",
+  "notes": "## v1.2.14\n\n修复 Windows 应用内更新一直无法真正完成的问题，并加入可长期保留的更新日志。\n\n- Windows 更新改为先由独立更新进程等待应用退出，再启动安装器，不再从临时目录、在应用仍运行时直接拉起安装包。\n- 更新包改存到应用数据目录，安装器启动、退出码和失败原因都会写入日志。\n- “检查更新”弹窗新增“查看更新日志”和“打开日志文件夹”，更新失败时可直接把日志发给管理员。\n- 检查更新、下载、SHA256 校验、安装准备和 macOS 更新脚本也会记录关键步骤，便于定位网络或权限问题。\n- 更新前记录目标版本；新版本启动时如果发现仍停留在旧版本，会弹出“更新似乎未完成”提示，并给出日志路径和手动安装入口。该检测从本版本发起的更新开始生效。\n- 保留原有官方下载源限制和 SHA256 校验，不放宽更新安全策略。",
+  "release_page": "https://gitee.com/phpbest/dual-dns-browser/releases/tag/v1.2.14",
   "downloads": {
-    "macos-aarch64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.13/DualDNS-Browser-1.2.13-macOS-AppleSilicon.dmg",
-    "macos-x86_64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.13/DualDNS-Browser-1.2.13-macOS-Intel.dmg",
-    "windows-x86_64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.13/DualDNS-Browser-1.2.13-Windows-x64-Setup.exe"
+    "macos-aarch64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.14/DualDNS-Browser-1.2.14-macOS-AppleSilicon.dmg",
+    "macos-x86_64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.14/DualDNS-Browser-1.2.14-macOS-Intel.dmg",
+    "windows-x86_64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.14/DualDNS-Browser-1.2.14-Windows-x64-Setup.exe"
   },
   "checksums": {
-    "macos-aarch64": "5104f2a63b7051dfb6b4cc7ddcc56973bd92698a8eb6799ba6c2e2709574084d",
-    "macos-x86_64": "fecadae54bfce23aa4cb3f0a46be88b4ed66a209ff9afe8004b2b695d0aabcbb",
-    "windows-x86_64": "d19e6a027f57e41b75951bfbec0a42da4d5d6a7ad14b358ba75efefce014a888"
+    "macos-aarch64": "c44bb51b88edd2d123c43e4a2fd4f8f7cae5d892b01bfe38af65a51ac6d923ec",
+    "macos-x86_64": "115c0fbb82ab0fc5094b0b7c2b4031eae425778f4b3c25840950bea2e4511a8a",
+    "windows-x86_64": "bdf7c91cf1b20d7e9729e8b42976f8ea5f720b6216fc713c817a88d2b6df4f7d"
   },
   "sizes": {
-    "macos-aarch64": 5908704,
-    "macos-x86_64": 6515588,
-    "windows-x86_64": 4513186
+    "macos-aarch64": 7586614,
+    "macos-x86_64": 8201162,
+    "windows-x86_64": 4609560
   }
 }

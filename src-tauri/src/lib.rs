@@ -1653,13 +1653,25 @@ fn cleanup_before_exit(app: &AppHandle) {
         return;
     }
 
-    stop_all_proxies(app);
-    stop_lan(&state);
     let mode = state
         .exit_mode
         .lock()
         .map(|mode| *mode)
         .unwrap_or(ExitMode::Normal);
+    update::append_update_log(
+        app,
+        &format!(
+            "app exit requested: mode={}",
+            if mode == ExitMode::Update {
+                "update"
+            } else {
+                "normal"
+            }
+        ),
+    );
+
+    stop_all_proxies(app);
+    stop_lan(&state);
     if mode != ExitMode::Normal {
         return;
     }
@@ -1903,9 +1915,12 @@ fn app_version() -> update::AppVersion {
 }
 
 #[tauri::command]
-async fn check_for_updates(source: Option<String>) -> Result<update::UpdateCheckResult, String> {
+async fn check_for_updates(
+    app: AppHandle,
+    source: Option<String>,
+) -> Result<update::UpdateCheckResult, String> {
     let source = source.unwrap_or_else(|| "auto".to_string());
-    tauri::async_runtime::spawn_blocking(move || update::check_for_updates(&source))
+    tauri::async_runtime::spawn_blocking(move || update::check_for_updates(&app, &source))
         .await
         .map_err(|error| format!("检查更新失败: {error}"))?
 }
@@ -1961,6 +1976,23 @@ async fn download_and_install(
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     update::open_external_url(&url)
+}
+
+#[tauri::command]
+fn read_update_log(app: AppHandle) -> Result<update::UpdateLogView, String> {
+    update::read_update_log(&app)
+}
+
+#[tauri::command]
+fn get_pending_update_status(
+    app: AppHandle,
+) -> Result<Option<update::PendingUpdateStatus>, String> {
+    update::check_pending_update(&app)
+}
+
+#[tauri::command]
+fn reveal_update_log(app: AppHandle) -> Result<(), String> {
+    update::reveal_update_log(&app)
 }
 
 #[tauri::command]
@@ -2416,6 +2448,10 @@ fn set_unread_badge(app: AppHandle, count: u32) -> Result<(), String> {
 }
 
 pub fn run() {
+    if let Some(code) = update::maybe_run_update_helper() {
+        std::process::exit(code);
+    }
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
@@ -2426,6 +2462,14 @@ pub fn run() {
         .manage(AppState::default())
         .setup(|app| {
             let handle = app.handle().clone();
+            update::append_update_log(
+                &handle,
+                &format!(
+                    "app started: version={} platform={}",
+                    update::current_version(),
+                    update::platform_key()
+                ),
+            );
             let settings = load_settings_from_disk(&handle);
             let state = app.state::<AppState>();
             *state.settings.lock().unwrap() = settings;
@@ -2453,6 +2497,19 @@ pub fn run() {
                         show_main_window(tray.app_handle());
                     }
                 });
+            // macOS menu-bar icons are monochrome "template" images: the system
+            // tints them black/white to match the menu bar and dark mode.
+            #[cfg(target_os = "macos")]
+            {
+                tray_builder = tray_builder
+                    .icon(tauri::image::Image::new_owned(
+                        include_bytes!("../icons/tray-template.rgba").to_vec(),
+                        44,
+                        44,
+                    ))
+                    .icon_as_template(true);
+            }
+            #[cfg(not(target_os = "macos"))]
             if let Some(icon) = app.default_window_icon() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
@@ -2521,6 +2578,9 @@ pub fn run() {
             check_for_updates,
             download_and_install,
             open_external_url,
+            read_update_log,
+            get_pending_update_status,
+            reveal_update_log,
             lan_snapshot,
             lan_restart,
             lan_set_name,

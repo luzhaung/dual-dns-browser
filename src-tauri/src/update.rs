@@ -4,16 +4,13 @@ use std::{
     collections::HashMap,
     env, fs,
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Arc,
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tauri::{AppHandle, Emitter};
-
-#[cfg(target_os = "macos")]
-use std::path::PathBuf;
+use tauri::{AppHandle, Emitter, Manager};
 
 const GITEE_MANIFEST: &str =
     "https://gitee.com/phpbest/dual-dns-browser/raw/main/updates/latest-gitee.json";
@@ -24,6 +21,9 @@ const GITHUB_MIRROR: &str =
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_LOG_BYTES: u64 = 1024 * 1024;
+#[cfg(target_os = "windows")]
+const UPDATE_HELPER_FLAG: &str = "--apply-update";
 
 const PLATFORM_ORDER: [&str; 3] = ["macos-aarch64", "macos-x86_64", "windows-x86_64"];
 
@@ -89,8 +89,262 @@ pub struct InstallResult {
     pub message: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateLogView {
+    pub path: String,
+    pub exists: bool,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PendingUpdate {
+    target_version: String,
+    from_version: String,
+    created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PendingUpdateStatus {
+    pub target_version: String,
+    pub current_version: String,
+    pub from_version: String,
+    pub created_at: String,
+    pub log_path: String,
+    pub log_exists: bool,
+}
+
 pub fn current_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
+}
+
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let day_of_era = z - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
+    let month = if month_prime < 10 {
+        month_prime + 3
+    } else {
+        month_prime - 9
+    };
+    (
+        if month <= 2 { year + 1 } else { year },
+        month as u32,
+        day as u32,
+    )
+}
+
+fn timestamp_text() -> String {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.as_secs())
+        .unwrap_or(0);
+    let days = (seconds / 86_400) as i64;
+    let remainder = seconds % 86_400;
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02} UTC",
+        remainder / 3600,
+        (remainder % 3600) / 60,
+        remainder % 60
+    )
+}
+
+fn append_log_file(path: &Path, line: &str) {
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(metadata) = fs::metadata(path) {
+        if metadata.len() > MAX_LOG_BYTES {
+            let backup = path.with_extension("log.old");
+            let _ = fs::remove_file(&backup);
+            let _ = fs::rename(path, backup);
+        }
+    }
+    if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "[{}] {}", timestamp_text(), line);
+    }
+}
+
+pub fn update_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let base = app
+        .path()
+        .app_local_data_dir()
+        .or_else(|_| app.path().app_data_dir())
+        .map_err(|error| format!("无法获取更新数据目录: {error}"))?;
+    let dir = base.join("updates");
+    fs::create_dir_all(&dir).map_err(|error| format!("无法创建更新数据目录: {error}"))?;
+    Ok(dir)
+}
+
+pub fn update_log_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(update_data_dir(app)?.join("update.log"))
+}
+
+fn pending_update_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(update_data_dir(app)?.join("pending-update.json"))
+}
+
+pub fn append_update_log(app: &AppHandle, line: &str) {
+    if let Ok(path) = update_log_path(app) {
+        append_log_file(&path, line);
+    }
+}
+
+pub fn record_pending_update(app: &AppHandle, target_version: &str) {
+    let marker = PendingUpdate {
+        target_version: target_version.to_string(),
+        from_version: current_version().to_string(),
+        created_at: timestamp_text(),
+    };
+    let result = pending_update_path(app).and_then(|path| {
+        let payload = serde_json::to_vec_pretty(&marker)
+            .map_err(|error| format!("序列化待更新标记失败: {error}"))?;
+        fs::write(&path, payload).map_err(|error| format!("写入待更新标记失败: {error}"))
+    });
+    match result {
+        Ok(()) => append_update_log(
+            app,
+            &format!(
+                "pending update marker written: from={} target={target_version}",
+                marker.from_version
+            ),
+        ),
+        Err(error) => append_update_log(app, &format!("pending update marker failed: {error}")),
+    }
+}
+
+pub fn clear_pending_update(app: &AppHandle) {
+    if let Ok(path) = pending_update_path(app) {
+        if path.is_file() {
+            match fs::remove_file(&path) {
+                Ok(()) => append_update_log(app, "pending update marker cleared"),
+                Err(error) => {
+                    append_update_log(app, &format!("clear pending update marker failed: {error}"))
+                }
+            }
+        }
+    }
+}
+
+pub fn check_pending_update(app: &AppHandle) -> Result<Option<PendingUpdateStatus>, String> {
+    let path = pending_update_path(app)?;
+    let content = match fs::read_to_string(&path) {
+        Ok(value) => value,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("读取待更新标记失败: {error}")),
+    };
+    let marker: PendingUpdate = match serde_json::from_str(&content) {
+        Ok(value) => value,
+        Err(error) => {
+            append_update_log(app, &format!("pending update marker invalid: {error}"));
+            let _ = fs::remove_file(&path);
+            return Ok(None);
+        }
+    };
+    let current = current_version();
+    let completed = pending_update_completed(&marker.target_version, current);
+    if completed {
+        let _ = fs::remove_file(&path);
+        append_update_log(
+            app,
+            &format!(
+                "pending update completed: from={} target={} current={current}",
+                marker.from_version, marker.target_version
+            ),
+        );
+        return Ok(None);
+    }
+
+    append_update_log(
+        app,
+        &format!(
+            "pending update incomplete: from={} target={} current={current}",
+            marker.from_version, marker.target_version
+        ),
+    );
+    let log_path = update_log_path(app)?;
+    Ok(Some(PendingUpdateStatus {
+        target_version: marker.target_version,
+        current_version: current.to_string(),
+        from_version: marker.from_version,
+        created_at: marker.created_at,
+        log_exists: log_path.is_file(),
+        log_path: log_path.to_string_lossy().to_string(),
+    }))
+}
+
+fn pending_update_completed(target_version: &str, current_version: &str) -> bool {
+    target_version == current_version || is_newer(current_version, target_version)
+}
+
+pub fn read_update_log(app: &AppHandle) -> Result<UpdateLogView, String> {
+    let path = update_log_path(app)?;
+    let exists = path.is_file();
+    let mut content = match fs::read_to_string(&path) {
+        Ok(value) => value,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(format!("读取更新日志失败: {error}")),
+    };
+    const DISPLAY_LIMIT: usize = 96 * 1024;
+    if content.len() > DISPLAY_LIMIT {
+        let start = content
+            .char_indices()
+            .find(|(index, _)| *index >= content.len() - DISPLAY_LIMIT)
+            .map(|(index, _)| index)
+            .unwrap_or(0);
+        let start = content[start..]
+            .find('\n')
+            .map(|offset| start + offset + 1)
+            .unwrap_or(start);
+        content = format!(
+            "（日志较长，仅显示最后 {} KB）\n{}",
+            DISPLAY_LIMIT / 1024,
+            &content[start..]
+        );
+    }
+    Ok(UpdateLogView {
+        path: path.to_string_lossy().to_string(),
+        exists,
+        content,
+    })
+}
+
+pub fn reveal_update_log(app: &AppHandle) -> Result<(), String> {
+    let path = update_log_path(app)?;
+    let directory = path
+        .parent()
+        .ok_or_else(|| "无法定位更新日志目录".to_string())?;
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        Command::new("explorer.exe")
+            .arg(directory)
+            .creation_flags(0x08000000)
+            .spawn()
+            .map_err(|error| format!("打开日志目录失败: {error}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(directory)
+            .spawn()
+            .map_err(|error| format!("打开日志目录失败: {error}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        Command::new("xdg-open")
+            .arg(directory)
+            .spawn()
+            .map_err(|error| format!("打开日志目录失败: {error}"))?;
+    }
+    Ok(())
 }
 
 pub fn platform_key() -> &'static str {
@@ -331,8 +585,16 @@ fn build_result(source: &str, manifest: Manifest) -> UpdateCheckResult {
     }
 }
 
-pub fn check_for_updates(source: &str) -> Result<UpdateCheckResult, String> {
+pub fn check_for_updates(app: &AppHandle, source: &str) -> Result<UpdateCheckResult, String> {
     let source = normalize_source(source);
+    append_update_log(
+        app,
+        &format!(
+            "check updates start: source={source} current={} platform={}",
+            current_version(),
+            platform_key()
+        ),
+    );
     let custom_manifest = env::var("DUALDNS_UPDATE_MANIFEST")
         .ok()
         .map(|value| value.trim().to_string())
@@ -365,7 +627,16 @@ pub fn check_for_updates(source: &str) -> Result<UpdateCheckResult, String> {
                         result.latest_version
                     ));
                 }
-                Ok(result) => return Ok(result),
+                Ok(result) => {
+                    append_update_log(
+                        app,
+                        &format!(
+                            "check updates ok: source={} latest={} update_available={}",
+                            result.source, result.latest_version, result.update_available
+                        ),
+                    );
+                    return Ok(result);
+                }
                 Err(error) => source_errors.push(format!("{} {}", url_host(url), error)),
             }
         }
@@ -378,10 +649,12 @@ pub fn check_for_updates(source: &str) -> Result<UpdateCheckResult, String> {
         }
     }
 
-    Err(format!(
+    let message = format!(
         "检查更新失败。{}。请检查网络后重试，或在更新弹窗中切换更新源。",
         errors.join("；")
-    ))
+    );
+    append_update_log(app, &format!("check updates failed: {message}"));
+    Err(message)
 }
 
 fn is_valid_sha256(value: &str) -> bool {
@@ -696,8 +969,21 @@ fn validate_macos_app(app_path: &Path, expected_version: &str) -> Result<(), Str
 }
 
 #[cfg(target_os = "macos")]
-fn install_macos(dmg: &Path, version: &str, work_dir: &Path) -> Result<String, String> {
+fn install_macos(
+    app: &AppHandle,
+    dmg: &Path,
+    version: &str,
+    work_dir: &Path,
+) -> Result<String, String> {
     let destination = bundle_path()?;
+    append_update_log(
+        app,
+        &format!(
+            "macos install start: version={version} dmg={} destination={}",
+            dmg.display(),
+            destination.display()
+        ),
+    );
     if destination.to_string_lossy().contains("/AppTranslocation/") {
         return Err(
             "macOS 正在从隔离位置运行此应用，无法自动替换。请把应用拖到“应用程序”文件夹后重新打开，再更新。"
@@ -718,11 +1004,17 @@ fn install_macos(dmg: &Path, version: &str, work_dir: &Path) -> Result<String, S
         .output()
         .map_err(|error| format!("无法挂载更新包: {error}"))?;
     if !attach.status.success() {
-        return Err(format!(
+        let message = format!(
             "挂载更新包失败: {}",
             String::from_utf8_lossy(&attach.stderr).trim()
-        ));
+        );
+        append_update_log(app, &message);
+        return Err(message);
     }
+    append_update_log(
+        app,
+        &format!("macos installer mounted at {}", mount.display()),
+    );
 
     let install_result = (|| {
         let mut bundles = fs::read_dir(&mount)
@@ -738,6 +1030,10 @@ fn install_macos(dmg: &Path, version: &str, work_dir: &Path) -> Result<String, S
         }
         let source_app = bundles.remove(0);
         validate_macos_app(&source_app, version)?;
+        append_update_log(
+            app,
+            &format!("macos update app validated: {}", source_app.display()),
+        );
 
         let staged_app = work_dir.join("DualDNS Browser.app");
         let ditto = Command::new("/usr/bin/ditto")
@@ -754,40 +1050,48 @@ fn install_macos(dmg: &Path, version: &str, work_dir: &Path) -> Result<String, S
         validate_macos_app(&staged_app, version)?;
 
         let script = work_dir.join("install-update.sh");
-        fs::write(
-            &script,
-            r#"#!/bin/sh
+        let log_path = update_log_path(app)?;
+        let log_text = log_path.to_string_lossy().replace('"', "");
+        let script_body = r#"#!/bin/sh
 set -u
 pid="$1"
 destination="$2"
 staged="$3"
 work_dir="$4"
+log="__DUALDNS_LOG__"
+exec >>"$log" 2>&1
+echo "[$(date -u '+%Y-%m-%d %H:%M:%S UTC')] macos update script started pid=$pid"
 while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
 sleep 0.5
 backup="${destination}.dualdns-backup"
 rm -rf "$backup"
 if ! mv "$destination" "$backup"; then
+  echo "[$(date -u '+%Y-%m-%d %H:%M:%S UTC')] failed to move old app to backup"
   /usr/bin/osascript -e 'display alert "DualDNS 更新失败" message "无法替换应用。请重新打开应用并手动安装更新。" as critical' >/dev/null 2>&1 || true
   /usr/bin/open "$destination"
   rm -rf "$work_dir"
   exit 1
 fi
+echo "[$(date -u '+%Y-%m-%d %H:%M:%S UTC')] old app moved to backup"
 if /usr/bin/ditto "$staged" "$destination"; then
+  echo "[$(date -u '+%Y-%m-%d %H:%M:%S UTC')] new app copied"
   /usr/bin/xattr -dr com.apple.quarantine "$destination" >/dev/null 2>&1 || true
   rm -rf "$backup"
   if ! /usr/bin/open "$destination"; then
+    echo "[$(date -u '+%Y-%m-%d %H:%M:%S UTC')] installed but relaunch failed"
     /usr/bin/osascript -e 'display alert "DualDNS 更新完成" message "更新已安装，请手动重新打开应用。"' >/dev/null 2>&1 || true
   fi
 else
+  echo "[$(date -u '+%Y-%m-%d %H:%M:%S UTC')] ditto failed, restoring backup"
   rm -rf "$destination"
   mv "$backup" "$destination"
   /usr/bin/osascript -e 'display alert "DualDNS 更新失败" message "安装新版本失败，已恢复旧版本。" as critical' >/dev/null 2>&1 || true
   /usr/bin/open "$destination"
 fi
 rm -rf "$work_dir"
-"#,
-        )
-        .map_err(|error| format!("创建安装脚本失败: {error}"))?;
+"#
+        .replace("__DUALDNS_LOG__", &log_text);
+        fs::write(&script, script_body).map_err(|error| format!("创建安装脚本失败: {error}"))?;
         {
             use std::os::unix::fs::PermissionsExt;
             let mut permissions = fs::metadata(&script)
@@ -815,6 +1119,7 @@ rm -rf "$work_dir"
             .arg(&work_text)
             .spawn()
             .map_err(|error| format!("启动安装进程失败: {error}"))?;
+        append_update_log(app, "macos update helper started");
         Ok("更新包已校验，应用将自动退出并重启。".to_string())
     })();
 
@@ -826,58 +1131,262 @@ rm -rf "$work_dir"
 }
 
 #[cfg(target_os = "windows")]
-fn install_windows(installer: &Path) -> Result<String, String> {
-    let current_exe = env::current_exe().map_err(|error| format!("无法定位当前应用: {error}"))?;
-    let log_path = env::temp_dir().join("dualdns-update.log");
-    let line = format!(
-        "[{}] launching installer={} current_exe={}\n",
-        now_millis(),
-        installer.display(),
-        current_exe.display()
-    );
-    if let Ok(mut log) = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_path)
-    {
-        let _ = log.write_all(line.as_bytes());
+fn install_windows(app: &AppHandle, installer: &Path, version: &str) -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+
+    let data_dir = update_data_dir(app)?;
+    let installers_dir = data_dir.join("installers");
+    fs::create_dir_all(&installers_dir)
+        .map_err(|error| format!("创建更新安装包目录失败: {error}"))?;
+
+    let file_name = installer
+        .file_name()
+        .ok_or_else(|| "更新包文件名无效".to_string())?;
+    let target = installers_dir.join(file_name);
+
+    if let Ok(entries) = fs::read_dir(&installers_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path == target {
+                continue;
+            }
+            if path.extension().and_then(|value| value.to_str()) == Some("exe") {
+                let _ = fs::remove_file(path);
+            }
+        }
     }
 
-    // Launch the NSIS installer directly instead of asking a hidden
-    // PowerShell process to wait for us to exit. The old watcher could be
-    // torn down together with the app, which left the user with no installer
-    // window and an unchanged version.
-    //
-    // /P shows a small progress window (passive mode), /R restarts the app
-    // after a successful install, and /UPDATE keeps update semantics for the
-    // uninstaller. The installer's Restart Manager closes this process before
-    // replacing files; the installer itself is already a separate process and
-    // keeps running.
-    let child = Command::new(installer)
+    fs::copy(installer, &target).map_err(|error| format!("保存更新安装包失败: {error}"))?;
+    let installer_size = fs::metadata(&target)
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    append_update_log(
+        app,
+        &format!(
+            "windows update prepared: version={version} installer={} size={installer_size}",
+            target.display()
+        ),
+    );
+
+    // The helper is a copy of the running executable. It must live outside the
+    // install directory, otherwise the NSIS installer cannot replace the main
+    // executable while the helper is still running.
+    let parent_pid = std::process::id();
+    let helper = data_dir.join(format!("update-helper-{parent_pid}.exe"));
+    let current_exe = env::current_exe().map_err(|error| format!("无法定位当前应用: {error}"))?;
+    if let Ok(entries) = fs::read_dir(&data_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path == helper {
+                continue;
+            }
+            let name = path
+                .file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or("");
+            if name.starts_with("update-helper-") && name.ends_with(".exe") {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+    fs::copy(&current_exe, &helper).map_err(|error| format!("准备独立更新进程失败: {error}"))?;
+    append_update_log(
+        app,
+        &format!("windows update helper prepared: {}", helper.display()),
+    );
+
+    let log_path = update_log_path(app)?;
+    let spawn_helper = |flags: u32| -> std::io::Result<std::process::Child> {
+        let mut command = Command::new(&helper);
+        command
+            .arg(UPDATE_HELPER_FLAG)
+            .arg(&target)
+            .arg(parent_pid.to_string())
+            .arg(&log_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(flags);
+        command.spawn()
+    };
+
+    // DETACHED_PROCESS + CREATE_BREAKAWAY_FROM_JOB keeps the helper alive after
+    // the app exits, even when the app is running inside a Windows job object.
+    // Fall back without breakaway if the current job does not allow it.
+    let mut child = spawn_helper(0x0100_0000 | 0x0000_0008 | 0x0000_0200)
+        .or_else(|_| spawn_helper(0x0000_0008 | 0x0000_0200))
+        .map_err(|error| {
+            let message = format!("启动独立更新进程失败: {error}");
+            append_update_log(app, &message);
+            message
+        })?;
+    append_update_log(
+        app,
+        &format!(
+            "windows update helper started: pid={} parent_pid={parent_pid}",
+            child.id()
+        ),
+    );
+
+    thread::sleep(Duration::from_millis(900));
+    match child.try_wait() {
+        Ok(Some(status)) => {
+            let message = format!(
+                "独立更新进程提前退出（退出码 {:?}），更新没有开始。请查看更新日志。",
+                status.code()
+            );
+            append_update_log(app, &message);
+            return Err(message);
+        }
+        Ok(None) => {}
+        Err(error) => append_update_log(app, &format!("读取更新进程状态失败: {error}")),
+    }
+
+    Ok("更新包已校验，正在交给独立更新进程。应用即将退出；如 2 分钟内没有出现安装界面，请在更新弹窗中查看更新日志。".to_string())
+}
+
+#[cfg(target_os = "windows")]
+pub fn maybe_run_update_helper() -> Option<i32> {
+    let mut args = env::args_os().skip(1);
+    if args.next().as_deref() != Some(std::ffi::OsStr::new(UPDATE_HELPER_FLAG)) {
+        return None;
+    }
+    let installer = args.next().map(PathBuf::from)?;
+    let parent_pid = args
+        .next()
+        .and_then(|value| value.to_string_lossy().parse::<u32>().ok())
+        .unwrap_or(0);
+    let log_path = args.next().map(PathBuf::from)?;
+    Some(run_update_helper(&installer, parent_pid, &log_path))
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn maybe_run_update_helper() -> Option<i32> {
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn wait_for_process_exit(pid: u32, timeout: Duration) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject};
+
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+
+    if pid == 0 {
+        return;
+    }
+    let timeout_ms = timeout.as_millis().min(u32::MAX as u128) as u32;
+    unsafe {
+        let handle = OpenProcess(SYNCHRONIZE, 0, pid);
+        if handle.is_null() {
+            thread::sleep(Duration::from_secs(3));
+            return;
+        }
+        let _ = WaitForSingleObject(handle, timeout_ms);
+        let _ = CloseHandle(handle);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn show_update_error(message: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND,
+    };
+
+    let text = message
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect::<Vec<u16>>();
+    let title = "DualDNS Browser 更新失败"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect::<Vec<u16>>();
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_ICONERROR | MB_OK | MB_SETFOREGROUND,
+        );
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn run_update_helper(installer: &Path, parent_pid: u32, log_path: &Path) -> i32 {
+    use std::os::windows::process::CommandExt;
+
+    append_log_file(
+        log_path,
+        &format!(
+            "update helper started: pid={} parent_pid={parent_pid} installer={}",
+            std::process::id(),
+            installer.display()
+        ),
+    );
+    let size = match fs::metadata(installer) {
+        Ok(metadata) if metadata.is_file() => metadata.len(),
+        _ => {
+            let message = format!("找不到更新安装包：{}", installer.display());
+            append_log_file(log_path, &message);
+            show_update_error(&format!("{message}\n\n更新日志：\n{}", log_path.display()));
+            return 2;
+        }
+    };
+    append_log_file(
+        log_path,
+        &format!("installer size={size}; waiting for app exit"),
+    );
+
+    wait_for_process_exit(parent_pid, Duration::from_secs(180));
+    append_log_file(log_path, "app process exited; waiting 1 second");
+    thread::sleep(Duration::from_secs(1));
+    append_log_file(log_path, "starting installer: /P /R /UPDATE");
+
+    let mut command = Command::new(installer);
+    command
         .args(["/P", "/R", "/UPDATE"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| format!("启动安装程序失败: {error}"))?;
+        .creation_flags(0x0000_0008 | 0x0000_0200);
 
-    if let Ok(mut log) = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_path)
-    {
-        let _ = writeln!(log, "[{}] installer pid={}", now_millis(), child.id());
+    match command.spawn() {
+        Ok(mut child) => {
+            append_log_file(log_path, &format!("installer started: pid={}", child.id()));
+            match child.wait() {
+                Ok(status) => {
+                    append_log_file(
+                        log_path,
+                        &format!("installer exited: code={:?}", status.code()),
+                    );
+                    if !status.success() {
+                        show_update_error(&format!(
+                            "安装程序退出码 {:?}，更新可能没有完成。\n\n请把下面的更新日志发给管理员：\n{}",
+                            status.code(),
+                            log_path.display()
+                        ));
+                        return status.code().unwrap_or(1);
+                    }
+                    0
+                }
+                Err(error) => {
+                    let message = format!("等待安装程序结束失败: {error}");
+                    append_log_file(log_path, &message);
+                    show_update_error(&format!("{message}\n\n更新日志：\n{}", log_path.display()));
+                    1
+                }
+            }
+        }
+        Err(error) => {
+            let message = format!("无法启动安装程序: {error}");
+            append_log_file(log_path, &message);
+            show_update_error(&format!(
+                "{message}\n\n可能是安全软件拦截了安装包。请把下面的更新日志发给管理员：\n{}",
+                log_path.display()
+            ));
+            1
+        }
     }
-
-    Ok("更新包已校验，正在启动安装程序。应用会自动关闭并在安装完成后重新打开。".to_string())
-}
-
-#[cfg(target_os = "windows")]
-fn now_millis() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|value| value.as_millis())
-        .unwrap_or(0)
 }
 
 fn cleanup_work_dir(work_dir: &Path) {
@@ -913,6 +1422,10 @@ where
     if safe_version.is_empty() {
         return Err("更新版本号无效".to_string());
     }
+    append_update_log(
+        app,
+        &format!("install requested: version={version} url={url}"),
+    );
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|value| value.as_secs())
@@ -923,8 +1436,13 @@ where
     ));
     fs::create_dir_all(&work_dir).map_err(|error| format!("创建更新临时目录失败: {error}"))?;
     let installer = work_dir.join(format!("DualDNS-Browser-{safe_version}.{extension}"));
+    append_update_log(
+        app,
+        &format!("download start: destination={}", installer.display()),
+    );
 
     let downloaded = download_with_ureq(app, url, &installer, None).or_else(|first_error| {
+        append_update_log(app, &format!("primary download failed: {first_error}"));
         let _ = fs::remove_file(&installer);
         download_with_curl(app, url, &installer, None)
             .map_err(|second_error| format!("{first_error}；系统下载回退失败: {second_error}"))
@@ -932,25 +1450,33 @@ where
     let actual_sha256 = match downloaded {
         Ok(value) => value,
         Err(error) => {
+            append_update_log(app, &format!("download failed: {error}"));
             cleanup_work_dir(&work_dir);
             return Err(error);
         }
     };
+    append_update_log(app, &format!("download completed: sha256={actual_sha256}"));
     emit_download_progress(app, "verifying", 1, 1);
     if !actual_sha256.eq_ignore_ascii_case(&expected_sha256) {
+        append_update_log(app, "sha256 mismatch; install blocked");
         cleanup_work_dir(&work_dir);
         return Err("更新包 SHA256 校验失败，文件可能不完整或被篡改，已阻止安装".to_string());
     }
 
+    append_update_log(
+        app,
+        "sha256 verified; recording pending update and stopping proxies and LAN",
+    );
+    record_pending_update(app, version);
     before_install();
     let install_result = {
         #[cfg(target_os = "macos")]
         {
-            install_macos(&installer, version, &work_dir)
+            install_macos(app, &installer, version, &work_dir)
         }
         #[cfg(target_os = "windows")]
         {
-            install_windows(&installer)
+            install_windows(app, &installer, version)
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
@@ -958,12 +1484,20 @@ where
         }
     };
     let message = match install_result {
-        Ok(message) => message,
+        Ok(message) => {
+            append_update_log(app, &format!("install prepared: {message}"));
+            message
+        }
         Err(error) => {
+            append_update_log(app, &format!("install failed: {error}"));
+            clear_pending_update(app);
             cleanup_work_dir(&work_dir);
             return Err(error);
         }
     };
+
+    #[cfg(target_os = "windows")]
+    cleanup_work_dir(&work_dir);
 
     Ok(InstallResult {
         version: version.to_string(),
@@ -1075,6 +1609,14 @@ mod tests {
         assert!(is_valid_sha256(&"a".repeat(64)));
         assert!(!is_valid_sha256("abc"));
         assert!(!is_valid_sha256(&"g".repeat(64)));
+    }
+
+    #[test]
+    fn detects_incomplete_pending_update() {
+        assert!(pending_update_completed("1.2.14", "1.2.14"));
+        assert!(pending_update_completed("1.2.14", "1.2.15"));
+        assert!(!pending_update_completed("1.2.14", "1.2.13"));
+        assert!(!pending_update_completed("1.2.14", "1.2.9"));
     }
 
     #[test]

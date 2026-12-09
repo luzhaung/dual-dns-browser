@@ -1900,6 +1900,148 @@ body.help-open {
   color: var(--ink);
 }
 
+.update-log-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.update-log-toggle,
+.update-log-folder {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink-soft);
+  background: rgba(21, 32, 52, 0.03);
+  font-size: 10px;
+  font-weight: 620;
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease, color 150ms ease;
+}
+
+.update-log-toggle:hover,
+.update-log-folder:hover {
+  border-color: rgba(19, 35, 60, 0.2);
+  color: var(--ink);
+  background: rgba(21, 32, 52, 0.055);
+}
+
+.update-log-panel {
+  margin-top: 9px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(21, 32, 52, 0.035);
+}
+
+.update-log-path {
+  margin-bottom: 6px;
+  color: var(--ink-faint);
+  font-size: 9px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.update-log-content {
+  max-height: 190px;
+  margin: 0;
+  overflow: auto;
+  color: var(--ink-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.pending-update-dialog {
+  width: min(520px, 100%);
+}
+
+.pending-update-body {
+  padding-top: 18px;
+}
+
+.pending-update-lead {
+  margin: 0 0 14px;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.pending-update-versions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.pending-update-versions > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: rgba(21, 32, 52, 0.03);
+}
+
+.pending-update-versions span {
+  color: var(--ink-faint);
+  font-size: 9px;
+}
+
+.pending-update-versions strong {
+  color: var(--ink);
+  font-size: 15px;
+  letter-spacing: 0.01em;
+}
+
+.pending-update-hint {
+  margin: 14px 0 8px;
+  color: var(--ink-soft);
+  font-size: 10.5px;
+  line-height: 1.65;
+}
+
+.pending-update-path {
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--ink-faint);
+  background: rgba(21, 32, 52, 0.035);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.pending-update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.pending-update-dismiss {
+  height: 32px;
+  margin-left: auto;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: #fff;
+  background: var(--navy);
+  font-size: 10px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 150ms ease, opacity 150ms ease;
+}
+
+.pending-update-dismiss:hover {
+  background: #23375a;
+}
+
 .update-source-note {
   margin-top: 14px;
   padding: 12px 13px;
@@ -4228,6 +4370,43 @@ html[data-platform="windows"] .toast {
 
 :root[data-theme="dark"] .update-release {
   color: var(--ink-soft);
+}
+
+:root[data-theme="dark"] .update-log-toggle,
+:root[data-theme="dark"] .update-log-folder {
+  color: var(--ink-soft);
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+:root[data-theme="dark"] .update-log-toggle:hover,
+:root[data-theme="dark"] .update-log-folder:hover {
+  color: var(--ink);
+  border-color: rgba(170, 192, 224, 0.26);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-theme="dark"] .update-log-panel {
+  border-color: var(--line);
+  background: rgba(0, 0, 0, 0.2);
+}
+
+:root[data-theme="dark"] .update-log-content {
+  color: var(--ink-soft);
+}
+
+:root[data-theme="dark"] .pending-update-versions > div,
+:root[data-theme="dark"] .pending-update-path {
+  background: rgba(255, 255, 255, 0.045);
+}
+
+:root[data-theme="dark"] .pending-update-dismiss {
+  color: #12203a;
+  background: #dce7fa;
+}
+
+:root[data-theme="dark"] .pending-update-dismiss:hover {
+  background: #edf3ff;
 }
 
 :root[data-theme="dark"] .update-source-note {

@@ -68,7 +68,22 @@ const updateProgressPercent = document.getElementById("updateProgressPercent");
 const updateOther = document.getElementById("updateOther");
 const updateDownloads = document.getElementById("updateDownloads");
 const updateRelease = document.getElementById("updateRelease");
+const updateLogToggle = document.getElementById("updateLogToggle");
+const updateLogFolder = document.getElementById("updateLogFolder");
+const updateLogPanel = document.getElementById("updateLogPanel");
+const updateLogPath = document.getElementById("updateLogPath");
+const updateLogContent = document.getElementById("updateLogContent");
 const updatePlatform = document.getElementById("updatePlatform");
+const pendingUpdateModal = document.getElementById("pendingUpdateModal");
+const pendingUpdateDialog = pendingUpdateModal.querySelector(".pending-update-dialog");
+const pendingUpdateLead = document.getElementById("pendingUpdateLead");
+const pendingUpdateTarget = document.getElementById("pendingUpdateTarget");
+const pendingUpdateCurrent = document.getElementById("pendingUpdateCurrent");
+const pendingUpdateLogPath = document.getElementById("pendingUpdateLogPath");
+const pendingUpdateLogFolder = document.getElementById("pendingUpdateLogFolder");
+const pendingUpdateViewLog = document.getElementById("pendingUpdateViewLog");
+const pendingUpdateDismiss = document.getElementById("pendingUpdateDismiss");
+const pendingUpdateClose = document.getElementById("pendingUpdateClose");
 const tabBrowser = document.getElementById("tabBrowser");
 const tabLan = document.getElementById("tabLan");
 const viewBrowser = document.getElementById("viewBrowser");
@@ -160,9 +175,11 @@ let updateBusy = false;
 let updateInstallBusy = false;
 let updateInstallLink = null;
 let updateSource = readStorage("dualdns.updateSource", "auto");
-let currentVersion = "1.2.13";
+let currentVersion = "1.2.14";
 let currentPlatformLabel = "";
 let dismissedUpdate = readStorage("dualdns.dismissedUpdate", "");
+let pendingUpdateInfo = null;
+let pendingUpdateReturnFocus = null;
 let currentView = "browser";
 let lanPollTimer = null;
 let lanRefreshing = false;
@@ -493,6 +510,7 @@ function syncModalLock() {
     "help-open",
     !helpModal.hidden
       || !updateModal.hidden
+      || !pendingUpdateModal.hidden
       || !lanPermissionModal.hidden
       || !lanPrivacyModal.hidden
       || !lanNoteModal.hidden
@@ -509,6 +527,7 @@ function trapModalFocus(event, modal, dialog) {
   if (event.key === "Escape") {
     event.preventDefault();
     if (modal === updateModal) closeUpdates();
+    else if (modal === pendingUpdateModal) closePendingUpdate();
     else if (modal === lanPermissionModal) closeLanPermission();
     else if (modal === lanPrivacyModal) closeLanPrivacy();
     else if (modal === lanNoteModal) closeLanNote();
@@ -593,6 +612,99 @@ function closeUpdates() {
     updateBtn.focus();
   }
   updateReturnFocus = null;
+}
+
+async function loadUpdateLog() {
+  if (!invoke) {
+    updateLogPath.textContent = "";
+    updateLogContent.textContent = "当前为界面预览模式，桌面应用中才能读取更新日志。";
+    updateLogPanel.hidden = false;
+    return;
+  }
+  try {
+    const log = await invoke("read_update_log");
+    updateLogPath.textContent = log?.path || "";
+    updateLogContent.textContent =
+      log?.content?.trim() || "暂无更新日志。更新失败时再来查看这里。";
+    updateLogPanel.hidden = false;
+    updateLogPanel.scrollTop = updateLogPanel.scrollHeight;
+  } catch (error) {
+    updateLogPath.textContent = "";
+    updateLogContent.textContent = friendlyError(error);
+    updateLogPanel.hidden = false;
+  }
+}
+
+async function toggleUpdateLog() {
+  if (!updateLogPanel.hidden) {
+    updateLogPanel.hidden = true;
+    return;
+  }
+  await loadUpdateLog();
+}
+
+async function revealUpdateLogFile() {
+  if (!invoke) {
+    showToast("当前为界面预览模式，桌面应用中才能打开日志文件夹", "error");
+    return;
+  }
+  try {
+    await invoke("reveal_update_log");
+  } catch (error) {
+    showToast(friendlyError(error), "error");
+  }
+}
+
+function closePendingUpdate() {
+  if (pendingUpdateModal.hidden) return;
+  pendingUpdateModal.hidden = true;
+  syncModalLock();
+  if (pendingUpdateReturnFocus instanceof HTMLElement) {
+    pendingUpdateReturnFocus.focus();
+  }
+  pendingUpdateReturnFocus = null;
+}
+
+function showPendingUpdate(status) {
+  if (!status) return;
+  pendingUpdateInfo = status;
+  pendingUpdateLead.textContent =
+    `上次更新到 v${status.target_version} 似乎没有完成，当前运行的仍是 v${status.current_version}。` +
+    "请手动下载安装包覆盖安装。";
+  pendingUpdateTarget.textContent = `v${status.target_version}`;
+  pendingUpdateCurrent.textContent = `v${status.current_version}`;
+  pendingUpdateLogPath.textContent = status.log_path || "日志路径不可用";
+  pendingUpdateModal.hidden = false;
+  pendingUpdateReturnFocus = document.activeElement;
+  syncModalLock();
+  window.requestAnimationFrame(() => pendingUpdateDialog.focus());
+}
+
+async function openPendingUpdateLog() {
+  closePendingUpdate();
+  if (updateModal.hidden) {
+    updateReturnFocus = document.activeElement;
+    updateModal.hidden = false;
+    syncModalLock();
+    window.requestAnimationFrame(() => updateDialog.focus());
+  }
+  await loadUpdateLog();
+  if (pendingUpdateInfo) {
+    setUpdateStatus(
+      "error",
+      `上次更新到 v${pendingUpdateInfo.target_version} 未完成，当前仍是 v${pendingUpdateInfo.current_version}，请手动安装。`,
+    );
+  }
+}
+
+async function initPendingUpdateCheck() {
+  if (!invoke) return;
+  try {
+    const status = await invoke("get_pending_update_status");
+    if (status) showPendingUpdate(status);
+  } catch (error) {
+    console.warn("读取上次更新状态失败", error);
+  }
 }
 
 function showUpdateBanner(result) {
@@ -740,13 +852,14 @@ async function installUpdate() {
     });
     setUpdateProgress(100, "校验完成，正在安装…");
     updateInstallLabel.textContent = "更新已准备完成";
-    setUpdateStatus("success", `${result.message} 应用即将自动重启。`);
+    setUpdateStatus("success", result.message);
   } catch (error) {
     updateInstallButton.disabled = false;
     updateInstallLabel.textContent = "重试更新";
     setUpdateProgress(0, "下载未完成");
     setUpdateStatus("error", friendlyError(error));
     showToast("应用内更新失败", "error");
+    await loadUpdateLog();
   } finally {
     updateInstallBusy = false;
     updateCheck.disabled = false;
@@ -833,6 +946,7 @@ async function initUpdates() {
   }
   updateSourceSelect.value = updateSource;
   await loadAppVersion();
+  await initPendingUpdateCheck();
   window.setTimeout(() => checkForUpdates({ startup: true }), 900);
 }
 
@@ -2760,6 +2874,16 @@ updateModal.addEventListener("click", (event) => {
 updateModal.addEventListener("keydown", (event) => {
   trapModalFocus(event, updateModal, updateDialog);
 });
+pendingUpdateModal.addEventListener("click", (event) => {
+  if (event.target === pendingUpdateModal) closePendingUpdate();
+});
+pendingUpdateModal.addEventListener("keydown", (event) => {
+  trapModalFocus(event, pendingUpdateModal, pendingUpdateDialog);
+});
+pendingUpdateClose.addEventListener("click", closePendingUpdate);
+pendingUpdateDismiss.addEventListener("click", closePendingUpdate);
+pendingUpdateLogFolder.addEventListener("click", revealUpdateLogFile);
+pendingUpdateViewLog.addEventListener("click", openPendingUpdateLog);
 updateCheck.addEventListener("click", () => checkForUpdates());
 updateInstallButton.addEventListener("click", installUpdate);
 updateSourceSelect.addEventListener("change", () => {
@@ -2770,6 +2894,8 @@ updateSourceSelect.addEventListener("change", () => {
 updateRelease.addEventListener("click", () => {
   if (updateInfo?.release_page) openUpdateLink(updateInfo.release_page);
 });
+updateLogToggle.addEventListener("click", toggleUpdateLog);
+updateLogFolder.addEventListener("click", revealUpdateLogFile);
 
 document.addEventListener("keydown", (event) => {
   if (!lanImageLightbox.hidden) {
@@ -2782,6 +2908,7 @@ document.addEventListener("keydown", (event) => {
   if (
     !helpModal.hidden
     || !updateModal.hidden
+    || !pendingUpdateModal.hidden
     || !lanPermissionModal.hidden
     || !lanPrivacyModal.hidden
     || !lanNoteModal.hidden

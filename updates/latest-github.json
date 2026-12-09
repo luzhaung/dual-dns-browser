@@ -1,21 +1,21 @@
 {
-  "version": "1.2.14",
-  "published_at": "2026-12-09T02:59:05.294Z",
-  "notes": "## v1.2.14\n\n修复 Windows 应用内更新一直无法真正完成的问题，并加入可长期保留的更新日志。\n\n- Windows 更新改为先由独立更新进程等待应用退出，再启动安装器，不再从临时目录、在应用仍运行时直接拉起安装包。\n- 更新包改存到应用数据目录，安装器启动、退出码和失败原因都会写入日志。\n- “检查更新”弹窗新增“查看更新日志”和“打开日志文件夹”，更新失败时可直接把日志发给管理员。\n- 检查更新、下载、SHA256 校验、安装准备和 macOS 更新脚本也会记录关键步骤，便于定位网络或权限问题。\n- 更新前记录目标版本；新版本启动时如果发现仍停留在旧版本，会弹出“更新似乎未完成”提示，并给出日志路径和手动安装入口。该检测从本版本发起的更新开始生效。\n- 保留原有官方下载源限制和 SHA256 校验，不放宽更新安全策略。",
-  "release_page": "https://github.com/luzhaung/dual-dns-browser/releases/tag/v1.2.14",
+  "version": "1.2.15",
+  "published_at": "2026-12-09T03:21:08.477Z",
+  "notes": "## v1.2.15\n\n修复应用内左上角仍显示旧版图标的问题，让界面标识与桌面图标保持一致。\n\n- 应用内品牌图标改用新的蓝橙双环图标资源，不再使用手写的旧版 SVG。\n- 桌面应用图标、托盘图标和界面内 Logo 现在使用同一套设计。",
+  "release_page": "https://github.com/luzhaung/dual-dns-browser/releases/tag/v1.2.15",
   "downloads": {
-    "macos-aarch64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.14/DualDNS-Browser-1.2.14-macOS-AppleSilicon.dmg",
-    "macos-x86_64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.14/DualDNS-Browser-1.2.14-macOS-Intel.dmg",
-    "windows-x86_64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.14/DualDNS-Browser-1.2.14-Windows-x64-Setup.exe"
+    "macos-aarch64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.15/DualDNS-Browser-1.2.15-macOS-AppleSilicon.dmg",
+    "macos-x86_64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.15/DualDNS-Browser-1.2.15-macOS-Intel.dmg",
+    "windows-x86_64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.15/DualDNS-Browser-1.2.15-Windows-x64-Setup.exe"
   },
   "checksums": {
-    "macos-aarch64": "c44bb51b88edd2d123c43e4a2fd4f8f7cae5d892b01bfe38af65a51ac6d923ec",
-    "macos-x86_64": "115c0fbb82ab0fc5094b0b7c2b4031eae425778f4b3c25840950bea2e4511a8a",
-    "windows-x86_64": "bdf7c91cf1b20d7e9729e8b42976f8ea5f720b6216fc713c817a88d2b6df4f7d"
+    "macos-aarch64": "bf6de245cd989e0143bcb33561aa15f42dd4a98006061d4dc57faee75a95c29e",
+    "macos-x86_64": "1626e370008c3f30af292e439d2c8353816f6f15bce10e900b3eb1de2b2b70c2",
+    "windows-x86_64": "9663e7364ed9abd63127ebd53e5c0e3e5c1ec22f6b9fe57271a34cd45dd85876"
   },
   "sizes": {
-    "macos-aarch64": 7586614,
-    "macos-x86_64": 8201162,
-    "windows-x86_64": 4609560
+    "macos-aarch64": 7642122,
+    "macos-x86_64": 8249716,
+    "windows-x86_64": 4661764
   }
 }

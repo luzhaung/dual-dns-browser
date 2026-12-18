@@ -1,21 +1,21 @@
 {
-  "version": "1.2.15",
-  "published_at": "2026-12-09T03:21:08.478Z",
-  "notes": "## v1.2.15\n\n修复应用内左上角仍显示旧版图标的问题，让界面标识与桌面图标保持一致。\n\n- 应用内品牌图标改用新的蓝橙双环图标资源，不再使用手写的旧版 SVG。\n- 桌面应用图标、托盘图标和界面内 Logo 现在使用同一套设计。",
-  "release_page": "https://gitee.com/phpbest/dual-dns-browser/releases/tag/v1.2.15",
+  "version": "1.2.16",
+  "published_at": "2026-12-18T14:00:10.920Z",
+  "notes": "## v1.2.16\n\n修复切换网络或连接 VPN 后浏览器无法自动恢复访问，以及 macOS 重新打开应用时不弹出主窗口、点击 Dock 图标无响应的问题。\n\n- 外网代理改为动态追踪当前物理网卡出口；从公司切到家庭网络或连接 VPN 后，自动刷新出口地址与 DNS 缓存并重试连接，不再因绑定旧网卡 IP 导致刷新报错。\n- 遇到内网私网地址经物理网卡不可达时自动回退系统路由，配合 VPN 访问公司内网系统更稳定，公网域名仍继续绕过本机代理规则。\n- 修复 macOS 点击程序坞（Dock）图标无法重新唤起主窗口的问题。\n- 优化 macOS 启动与重新打开应用时的窗口激活逻辑，应用启动后会可靠弹出并切到前台，无需再手动点击顶部菜单栏图标。",
+  "release_page": "https://gitee.com/phpbest/dual-dns-browser/releases/tag/v1.2.16",
   "downloads": {
-    "macos-aarch64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.15/DualDNS-Browser-1.2.15-macOS-AppleSilicon.dmg",
-    "macos-x86_64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.15/DualDNS-Browser-1.2.15-macOS-Intel.dmg",
-    "windows-x86_64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.15/DualDNS-Browser-1.2.15-Windows-x64-Setup.exe"
+    "macos-aarch64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.16/DualDNS-Browser-1.2.16-macOS-AppleSilicon.dmg",
+    "macos-x86_64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.16/DualDNS-Browser-1.2.16-macOS-Intel.dmg",
+    "windows-x86_64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.16/DualDNS-Browser-1.2.16-Windows-x64-Setup.exe"
   },
   "checksums": {
-    "macos-aarch64": "bf6de245cd989e0143bcb33561aa15f42dd4a98006061d4dc57faee75a95c29e",
-    "macos-x86_64": "1626e370008c3f30af292e439d2c8353816f6f15bce10e900b3eb1de2b2b70c2",
-    "windows-x86_64": "9663e7364ed9abd63127ebd53e5c0e3e5c1ec22f6b9fe57271a34cd45dd85876"
+    "macos-aarch64": "61e50b361c075a0c4bf5b5cc1ac083cb8fb58a23588361acd87486e5b539ef8a",
+    "macos-x86_64": "522c1054d885009f725028daeaf9f946d4d265e7f4400ddc055cdd50926e89fa",
+    "windows-x86_64": "7f7b259172cacd513d20a50a60a045bd6d107307bdd6fa40b63a6813673a834e"
   },
   "sizes": {
-    "macos-aarch64": 7642122,
-    "macos-x86_64": 8249716,
-    "windows-x86_64": 4661764
+    "macos-aarch64": 7638312,
+    "macos-x86_64": 8254319,
+    "windows-x86_64": 4662807
   }
 }

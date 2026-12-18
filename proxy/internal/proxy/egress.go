@@ -1,13 +1,110 @@
 package proxy
 
 import (
+	"errors"
+	"log"
 	"net"
+	"os"
 	"strings"
+	"sync"
+	"time"
 )
+
+const egressRefreshTTL = 5 * time.Second
 
 type egressBinding struct {
 	name string
 	ip   net.IP
+}
+
+type egressTracker struct {
+	mu      sync.Mutex
+	detect  func() *egressBinding
+	binding *egressBinding
+	checked time.Time
+}
+
+func newEgressTracker() *egressTracker {
+	tracker := &egressTracker{detect: detectEgressBinding}
+	tracker.refreshLocked(false)
+	return tracker
+}
+
+func (t *egressTracker) current() *egressBinding {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.checked.IsZero() || time.Since(t.checked) >= egressRefreshTTL {
+		t.refreshLocked(true)
+	}
+	return t.binding
+}
+
+func (t *egressTracker) refresh() *egressBinding {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.refreshLocked(true)
+}
+
+func (t *egressTracker) refreshLocked(logChanges bool) *egressBinding {
+	prev := t.binding
+	next := t.detect()
+	t.binding = next
+	t.checked = time.Now()
+	if logChanges && !sameEgressBinding(prev, next) {
+		log.Printf("外网出口网卡已更新: %s -> %s", formatEgressBinding(prev), formatEgressBinding(next))
+	}
+	return t.binding
+}
+
+func sameEgressBinding(a, b *egressBinding) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.name == b.name && a.ip.Equal(b.ip)
+}
+
+func formatEgressBinding(b *egressBinding) string {
+	if b == nil || b.ip == nil {
+		return "无物理网卡（系统默认路由）"
+	}
+	return b.name + " (" + b.ip.String() + ")"
+}
+
+func isBindError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var sysErr *os.SyscallError
+	if errors.As(err, &sysErr) && strings.EqualFold(sysErr.Syscall, "bind") {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "bind:") ||
+		strings.Contains(msg, "can't assign requested address") ||
+		strings.Contains(msg, "cannot assign requested address") ||
+		strings.Contains(msg, "not valid in its context")
+}
+
+func isNetworkRouteError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "network is unreachable") ||
+		strings.Contains(msg, "no route to host") ||
+		strings.Contains(msg, "network is down") ||
+		strings.Contains(msg, "host is unreachable") ||
+		strings.Contains(msg, "unreachable network") ||
+		strings.Contains(msg, "unreachable host")
 }
 
 func (b *egressBinding) udpAddr() *net.UDPAddr {

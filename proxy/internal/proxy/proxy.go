@@ -35,30 +35,41 @@ type cacheEntry struct {
 type dnsResolver struct {
 	server string
 	addr   string
-	client *mdns.Client
-	tcp    *mdns.Client
+	egress *egressTracker
 	mu     sync.Mutex
 	cache  map[string]cacheEntry
 }
 
-func newDNSResolver(server string, egress *egressBinding) *dnsResolver {
+func newDNSResolver(server string, egress *egressTracker) *dnsResolver {
 	addr := server
 	if _, _, err := net.SplitHostPort(server); err != nil {
 		addr = net.JoinHostPort(server, "53")
 	}
-	udpDialer := &net.Dialer{Timeout: 4 * time.Second}
-	tcpDialer := &net.Dialer{Timeout: 4 * time.Second}
-	if egress != nil {
-		udpDialer.LocalAddr = egress.udpAddr()
-		tcpDialer.LocalAddr = egress.tcpAddr()
-	}
 	return &dnsResolver{
 		server: server,
 		addr:   addr,
-		client: &mdns.Client{Net: "udp", Timeout: 4 * time.Second, Dialer: udpDialer},
-		tcp:    &mdns.Client{Net: "tcp", Timeout: 4 * time.Second, Dialer: tcpDialer},
+		egress: egress,
 		cache:  make(map[string]cacheEntry),
 	}
+}
+
+func (r *dnsResolver) clearCache() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	clear(r.cache)
+	r.mu.Unlock()
+}
+
+func (r *dnsResolver) invalidate(host string) {
+	if r == nil {
+		return
+	}
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	r.mu.Lock()
+	delete(r.cache, host)
+	r.mu.Unlock()
 }
 
 func (r *dnsResolver) lookup(ctx context.Context, host string) ([]net.IP, error) {
@@ -155,20 +166,47 @@ func (r *dnsResolver) exchange(ctx context.Context, name string, qtype uint16) (
 	request.RecursionDesired = true
 	request.SetEdns0(4096, false)
 
-	response, _, err := r.client.ExchangeContext(ctx, request, r.addr)
+	egress := r.egress.current()
+	response, err := r.exchangeWithEgress(ctx, request, egress)
+	if err != nil && egress != nil && (isBindError(err) || isNetworkRouteError(err)) {
+		refreshed := r.egress.refresh()
+		if !sameEgressBinding(egress, refreshed) {
+			r.clearCache()
+			response, err = r.exchangeWithEgress(ctx, request, refreshed)
+		}
+		if err != nil && isBindError(err) {
+			response, err = r.exchangeWithEgress(ctx, request, nil)
+		}
+	}
 	if err != nil {
 		return nil, err
-	}
-	if response.Truncated {
-		response, _, err = r.tcp.ExchangeContext(ctx, request, r.addr)
-		if err != nil {
-			return nil, err
-		}
 	}
 	if response.Rcode != mdns.RcodeSuccess {
 		return nil, fmt.Errorf("%s %s", name, mdns.RcodeToString[response.Rcode])
 	}
 	return response.Answer, nil
+}
+
+func (r *dnsResolver) exchangeWithEgress(ctx context.Context, request *mdns.Msg, egress *egressBinding) (*mdns.Msg, error) {
+	udpDialer := &net.Dialer{Timeout: 4 * time.Second}
+	tcpDialer := &net.Dialer{Timeout: 4 * time.Second}
+	if egress != nil {
+		udpDialer.LocalAddr = egress.udpAddr()
+		tcpDialer.LocalAddr = egress.tcpAddr()
+	}
+	udpClient := &mdns.Client{Net: "udp", Timeout: 4 * time.Second, Dialer: udpDialer}
+	response, _, err := udpClient.ExchangeContext(ctx, request, r.addr)
+	if err != nil {
+		return nil, err
+	}
+	if response.Truncated {
+		tcpClient := &mdns.Client{Net: "tcp", Timeout: 4 * time.Second, Dialer: tcpDialer}
+		response, _, err = tcpClient.ExchangeContext(ctx, request, r.addr)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return response, nil
 }
 
 type proxyServer struct {
@@ -181,7 +219,7 @@ type proxyServer struct {
 	upstreamMu   sync.Mutex
 	upstream     string
 	badUpstreams map[string]time.Time
-	egress       *egressBinding
+	egress       *egressTracker
 }
 
 // Run starts the local DNS-aware HTTP/HTTPS proxy.
@@ -211,9 +249,9 @@ func Run(args []string) {
 		upstreamMode = "off"
 	}
 
-	var egress *egressBinding
+	var egress *egressTracker
 	if envName == "external" {
-		egress = detectEgressBinding()
+		egress = newEgressTracker()
 	}
 
 	handler := &proxyServer{
@@ -239,8 +277,8 @@ func Run(args []string) {
 		}()
 	}
 	if envName == "external" {
-		if egress != nil {
-			log.Printf("DNS 代理监听 %s，外网 DNS %s，出口网卡 %s (%s)，已绕过系统 hosts 与本机代理 DNS", addr, *dns, egress.name, egress.ip)
+		if currentEgress := egress.current(); currentEgress != nil {
+			log.Printf("DNS 代理监听 %s，外网 DNS %s，出口网卡 %s (%s)，已绕过系统 hosts 与本机代理 DNS", addr, *dns, currentEgress.name, currentEgress.ip)
 		} else {
 			log.Printf("DNS 代理监听 %s，外网 DNS %s，警告: 未找到可用物理网卡，可能受系统 hosts/VPN 影响", addr, *dns)
 		}
@@ -449,28 +487,49 @@ func (p *proxyServer) dialDirect(ctx context.Context, host, port string) (net.Co
 	if err != nil {
 		return nil, err
 	}
+	egress := p.egress.current()
 	var failures []string
 	for _, ip := range ips {
-		dialer := p.dialerFor(ip, 5*time.Second)
-		conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), port))
+		target := net.JoinHostPort(ip.String(), port)
+		conn, err := p.dialerFor(ip, egress, 5*time.Second).DialContext(ctx, "tcp", target)
 		if err == nil {
 			log.Printf("%s:%s -> %s", host, port, ip)
 			return conn, nil
 		}
+		if egress != nil && (isBindError(err) || isNetworkRouteError(err)) {
+			refreshed := p.egress.refresh()
+			if !sameEgressBinding(egress, refreshed) {
+				p.resolver.clearCache()
+				egress = refreshed
+				conn, err = p.dialerFor(ip, egress, 5*time.Second).DialContext(ctx, "tcp", target)
+				if err == nil {
+					log.Printf("%s:%s -> %s", host, port, ip)
+					return conn, nil
+				}
+			}
+			if isBindError(err) || (isNetworkRouteError(err) && ip.IsPrivate()) {
+				conn, err = (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", target)
+				if err == nil {
+					log.Printf("%s:%s -> %s (默认路由)", host, port, ip)
+					return conn, nil
+				}
+			}
+		}
 		failures = append(failures, ip.String()+": "+err.Error())
 	}
+	p.resolver.invalidate(host)
 	if len(failures) == 0 {
 		return nil, fmt.Errorf("没有可用地址: %s", host)
 	}
 	return nil, fmt.Errorf("连接 %s:%s 失败: %s", host, port, strings.Join(failures, "; "))
 }
 
-func (p *proxyServer) dialerFor(ip net.IP, timeout time.Duration) *net.Dialer {
+func (p *proxyServer) dialerFor(ip net.IP, egress *egressBinding, timeout time.Duration) *net.Dialer {
 	dialer := &net.Dialer{Timeout: timeout}
-	if p.egress == nil || !sameIPFamily(ip, p.egress.ip) {
+	if egress == nil || !sameIPFamily(ip, egress.ip) {
 		return dialer
 	}
-	dialer.LocalAddr = p.egress.tcpAddr()
+	dialer.LocalAddr = egress.tcpAddr()
 	return dialer
 }
 

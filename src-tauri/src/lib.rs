@@ -1619,6 +1619,18 @@ fn restore_browser_sessions(app: AppHandle) {
     let _ = save_sessions_to_disk(&app, &restored);
 }
 
+#[cfg(target_os = "macos")]
+fn activate_macos_app() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+
+    if let Some(mtm) = MainThreadMarker::new() {
+        let ns_app = NSApplication::sharedApplication(mtm);
+        #[allow(deprecated)]
+        ns_app.activateIgnoringOtherApps(true);
+    }
+}
+
 fn show_main_window(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
         state.hidden_by_user.store(false, Ordering::SeqCst);
@@ -1626,7 +1638,18 @@ fn show_main_window(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     {
         let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+        let _ = app.show();
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            activate_macos_app();
+            if let Some(window) = handle.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        });
     }
+    #[cfg(not(target_os = "macos"))]
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
@@ -2526,6 +2549,9 @@ pub fn run() {
 
             let fallback = app.handle().clone();
             std::thread::spawn(move || {
+                #[cfg(target_os = "macos")]
+                std::thread::sleep(Duration::from_secs(2));
+                #[cfg(not(target_os = "macos"))]
                 std::thread::sleep(Duration::from_secs(7));
                 let state = fallback.state::<AppState>();
                 if !state.ui_ready.load(Ordering::SeqCst)
@@ -2603,9 +2629,14 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building DualDNS Browser");
 
-    app.run(|app_handle, event| {
-        if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
+    app.run(|app_handle, event| match event {
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => {
+            show_main_window(app_handle);
+        }
+        RunEvent::ExitRequested { .. } | RunEvent::Exit => {
             cleanup_before_exit(app_handle);
         }
+        _ => {}
     });
 }

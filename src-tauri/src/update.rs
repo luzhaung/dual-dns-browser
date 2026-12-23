@@ -12,6 +12,8 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager};
 
+const GITEE_API_MANIFEST: &str =
+    "https://gitee.com/api/v5/repos/phpbest/dual-dns-browser/contents/updates/latest-gitee.json";
 const GITEE_MANIFEST: &str =
     "https://gitee.com/phpbest/dual-dns-browser/raw/main/updates/latest-gitee.json";
 const GITHUB_MANIFEST: &str =
@@ -522,10 +524,38 @@ fn fetch_with_curl(url: &str) -> Result<String, String> {
 
 fn manifest_urls(source: &str) -> &'static [&'static str] {
     match source {
-        "gitee" => &[GITEE_MANIFEST],
+        "gitee" => &[GITEE_API_MANIFEST, GITEE_MANIFEST],
         "github" => &[GITHUB_MANIFEST, GITHUB_MIRROR],
         _ => &[],
     }
+}
+
+fn decode_gitee_contents_payload(body: &str) -> Result<Option<String>, String> {
+    let value: serde_json::Value = match serde_json::from_str(body) {
+        Ok(value) => value,
+        Err(_) => return Ok(None),
+    };
+    let Some(content) = value.get("content").and_then(|item| item.as_str()) else {
+        return Ok(None);
+    };
+    let encoding = value
+        .get("encoding")
+        .and_then(|item| item.as_str())
+        .unwrap_or("");
+    if !encoding.eq_ignore_ascii_case("base64") {
+        return Ok(None);
+    }
+    use base64::Engine;
+    let compact: String = content
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect();
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(compact)
+        .map_err(|error| format!("解码 Gitee 更新清单失败: {error}"))?;
+    let text = String::from_utf8(decoded)
+        .map_err(|error| format!("Gitee 更新清单编码无效: {error}"))?;
+    Ok(Some(text))
 }
 
 fn url_host(url: &str) -> &str {
@@ -535,8 +565,12 @@ fn url_host(url: &str) -> &str {
 }
 
 fn manifest_from_body(body: &str) -> Result<Manifest, String> {
+    let raw = match decode_gitee_contents_payload(body)? {
+        Some(decoded) => decoded,
+        None => body.to_string(),
+    };
     let manifest: Manifest =
-        serde_json::from_str(body).map_err(|error| format!("更新清单格式不正确: {error}"))?;
+        serde_json::from_str(&raw).map_err(|error| format!("更新清单格式不正确: {error}"))?;
     if parse_version(&manifest.version).is_none() {
         return Err(format!("更新清单版本号无效: {}", manifest.version));
     }
@@ -621,23 +655,29 @@ pub fn check_for_updates(app: &AppHandle, source: &str) -> Result<UpdateCheckRes
                 .map(|manifest| build_result(candidate, manifest))
             {
                 Ok(result) if is_older(&result.latest_version, current_version()) => {
-                    source_errors.push(format!(
+                    let detail = format!(
                         "{} 返回旧版本 v{}，可能是缓存未更新",
                         url_host(url),
                         result.latest_version
-                    ));
+                    );
+                    append_update_log(app, &format!("check updates skip: source={candidate} {detail}"));
+                    source_errors.push(detail);
                 }
                 Ok(result) => {
                     append_update_log(
                         app,
                         &format!(
-                            "check updates ok: source={} latest={} update_available={}",
-                            result.source, result.latest_version, result.update_available
+                            "check updates ok: source={} latest={} url={} update_available={}",
+                            result.source, result.latest_version, url, result.update_available
                         ),
                     );
                     return Ok(result);
                 }
-                Err(error) => source_errors.push(format!("{} {}", url_host(url), error)),
+                Err(error) => {
+                    let detail = format!("{} {}", url_host(url), error);
+                    append_update_log(app, &format!("check updates fail: source={candidate} {detail}"));
+                    source_errors.push(detail);
+                }
             }
         }
         if !source_errors.is_empty() {
@@ -1622,6 +1662,28 @@ mod tests {
     #[test]
     fn github_prefers_the_direct_manifest() {
         assert_eq!(manifest_urls("github"), &[GITHUB_MANIFEST, GITHUB_MIRROR]);
+    }
+
+    #[test]
+    fn gitee_prefers_api_manifest_first() {
+        assert_eq!(manifest_urls("gitee"), &[GITEE_API_MANIFEST, GITEE_MANIFEST]);
+    }
+
+    #[test]
+    fn decodes_gitee_api_base64_manifest() {
+        use base64::Engine;
+        let inner = "{\"version\":\"1.2.16\",\"release_page\":\"https://gitee.com/phpbest/dual-dns-browser/releases/tag/v1.2.16\",\"downloads\":{\"macos-aarch64\":\"https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.16/app.dmg\"}}";
+        let encoded = base64::engine::general_purpose::STANDARD.encode(inner.as_bytes());
+        let wrapped = format!(
+            "{{\"type\":\"file\",\"encoding\":\"base64\",\"name\":\"latest-gitee.json\",\"content\":\"{}\\n\"}}",
+            encoded
+        );
+        let manifest = manifest_from_body(&wrapped).expect("should parse gitee api manifest");
+        assert_eq!(manifest.version, "1.2.16");
+        assert_eq!(
+            manifest.release_page,
+            "https://gitee.com/phpbest/dual-dns-browser/releases/tag/v1.2.16"
+        );
     }
 
     #[test]

@@ -67,7 +67,10 @@ const updateProgressText = document.getElementById("updateProgressText");
 const updateProgressPercent = document.getElementById("updateProgressPercent");
 const updateOther = document.getElementById("updateOther");
 const updateDownloads = document.getElementById("updateDownloads");
-const updateRelease = document.getElementById("updateRelease");
+const updateReleaseGitee = document.getElementById("updateReleaseGitee");
+const updateReleaseGithub = document.getElementById("updateReleaseGithub");
+const GITEE_RELEASES_BASE = "https://gitee.com/phpbest/dual-dns-browser/releases";
+const GITHUB_RELEASES_BASE = "https://github.com/luzhaung/dual-dns-browser/releases";
 const updateLogToggle = document.getElementById("updateLogToggle");
 const updateLogFolder = document.getElementById("updateLogFolder");
 const updateLogPanel = document.getElementById("updateLogPanel");
@@ -175,7 +178,7 @@ let updateBusy = false;
 let updateInstallBusy = false;
 let updateInstallLink = null;
 let updateSource = readStorage("dualdns.updateSource", "auto");
-let currentVersion = "1.2.16";
+let currentVersion = "1.2.17";
 let currentPlatformLabel = "";
 let dismissedUpdate = readStorage("dualdns.dismissedUpdate", "");
 let pendingUpdateInfo = null;
@@ -718,6 +721,25 @@ function hideUpdateBanner() {
   updateBanner.hidden = true;
 }
 
+function clearUpdateResult() {
+  updateInfo = null;
+  updateInstallLink = null;
+  updateResult.hidden = true;
+  updateInstall.hidden = true;
+  updateOther.hidden = true;
+  updateDownloads.textContent = "";
+  resetUpdateProgress();
+}
+
+function releasePageUrl(source) {
+  if (updateInfo?.source === source && updateInfo?.release_page) {
+    return updateInfo.release_page;
+  }
+  const base = source === "github" ? GITHUB_RELEASES_BASE : GITEE_RELEASES_BASE;
+  const version = updateInfo?.latest_version?.trim();
+  return version ? `${base}/tag/v${version}` : base;
+}
+
 function renderUpdateResult(result) {
   updateCurrentVersion.textContent = `v${result.current_version}`;
   versionLabel.textContent = `v${result.current_version}`;
@@ -767,8 +789,6 @@ function renderUpdateResult(result) {
     button.addEventListener("click", () => openUpdateLink(item.url));
     updateDownloads.appendChild(button);
   });
-
-  updateRelease.hidden = !result.release_page;
 
   versionDot.classList.toggle("alert", result.update_available);
   versionDot.classList.toggle("ok", !result.update_available);
@@ -909,6 +929,7 @@ async function checkForUpdates({ startup = false } = {}) {
     }
   } catch (error) {
     if (!startup) {
+      clearUpdateResult();
       setUpdateStatus("error", friendlyError(error));
       showToast("检查更新失败", "error");
     }
@@ -2889,10 +2910,14 @@ updateInstallButton.addEventListener("click", installUpdate);
 updateSourceSelect.addEventListener("change", () => {
   updateSource = updateSourceSelect.value;
   writeStorage("dualdns.updateSource", updateSource);
+  clearUpdateResult();
   checkForUpdates();
 });
-updateRelease.addEventListener("click", () => {
-  if (updateInfo?.release_page) openUpdateLink(updateInfo.release_page);
+updateReleaseGitee.addEventListener("click", () => {
+  openUpdateLink(releasePageUrl("gitee"));
+});
+updateReleaseGithub.addEventListener("click", () => {
+  openUpdateLink(releasePageUrl("github"));
 });
 updateLogToggle.addEventListener("click", toggleUpdateLog);
 updateLogFolder.addEventListener("click", revealUpdateLogFile);

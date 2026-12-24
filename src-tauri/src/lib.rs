@@ -1,3 +1,4 @@
+mod dock_badge;
 mod marker;
 mod update;
 
@@ -31,6 +32,8 @@ const INTERNAL_DNS: &str = "192.168.2.19";
 const EXTERNAL_DNS: &str = "8.8.8.8";
 const INTERNAL_COLOR: &str = "#2F7BFF";
 const EXTERNAL_COLOR: &str = "#F05A4F";
+const INTERNAL_BADGE_TEXT: &str = "内";
+const EXTERNAL_BADGE_TEXT: &str = "外";
 const INTERNAL_PORT: u16 = 18080;
 const EXTERNAL_PORT: u16 = 18082;
 const LAN_PORT: u16 = 18190;
@@ -44,6 +47,8 @@ struct Settings {
     browser_path: String,
     internal_color: String,
     external_color: String,
+    internal_badge_text: String,
+    external_badge_text: String,
 }
 
 impl Default for Settings {
@@ -54,6 +59,8 @@ impl Default for Settings {
             browser_path: String::new(),
             internal_color: INTERNAL_COLOR.to_string(),
             external_color: EXTERNAL_COLOR.to_string(),
+            internal_badge_text: INTERNAL_BADGE_TEXT.to_string(),
+            external_badge_text: EXTERNAL_BADGE_TEXT.to_string(),
         }
     }
 }
@@ -167,6 +174,21 @@ fn color_for(settings: &Settings, env: &str) -> String {
     match env {
         "internal" => settings.internal_color.clone(),
         _ => settings.external_color.clone(),
+    }
+}
+
+fn normalize_badge_text(value: &str, fallback: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return fallback.to_string();
+    }
+    trimmed.chars().take(2).collect()
+}
+
+fn badge_text_for(settings: &Settings, env: &str) -> String {
+    match env {
+        "internal" => normalize_badge_text(&settings.internal_badge_text, INTERNAL_BADGE_TEXT),
+        _ => normalize_badge_text(&settings.external_badge_text, EXTERNAL_BADGE_TEXT),
     }
 }
 
@@ -1144,6 +1166,8 @@ fn launch_chromium(
     browser: &Path,
     profile: &EnvProfile,
     proxy_port: u16,
+    color: &str,
+    badge_text: &str,
     layout: WindowLayout,
     app: &AppHandle,
 ) -> Result<(PathBuf, u32), String> {
@@ -1153,14 +1177,23 @@ fn launch_chromium(
     } else {
         browser_slug
     };
-    let profile_dir = app_data_dir(app)?
+    let data_dir = app_data_dir(app)?;
+    let profile_dir = data_dir
         .join("profiles")
         .join("chromium")
         .join(format!("{}-{}", profile.key, browser_slug));
     fs::create_dir_all(&profile_dir).map_err(|e| format!("创建浏览器配置失败: {e}"))?;
     let _ = fs::remove_file(profile_dir.join("DevToolsActivePort"));
 
-    let mut command = Command::new(browser);
+    let launch_path = dock_badge::prepare_executable(
+        &data_dir,
+        browser,
+        &browser_slug,
+        profile.key,
+        color,
+        badge_text,
+    );
+    let mut command = Command::new(&launch_path);
     command
         .arg(format!("--user-data-dir={}", profile_dir.display()))
         .arg(format!("--proxy-server=http://127.0.0.1:{proxy_port}"))
@@ -1254,9 +1287,11 @@ fn launch_firefox(
     profile: &EnvProfile,
     proxy_port: u16,
     color: &str,
+    badge_text: &str,
     app: &AppHandle,
 ) -> Result<(PathBuf, u32), String> {
-    let profile_dir = app_data_dir(app)?
+    let data_dir = app_data_dir(app)?;
+    let profile_dir = data_dir
         .join("profiles")
         .join("firefox")
         .join(profile.key);
@@ -1284,7 +1319,21 @@ fn launch_firefox(
     fs::write(chrome_dir.join("userChrome.css"), firefox_chrome_css(color))
         .map_err(|e| format!("写入 Firefox 环境标识失败: {e}"))?;
 
-    let mut command = Command::new(browser);
+    let browser_slug = slug(&browser_name(browser));
+    let browser_slug = if browser_slug.is_empty() {
+        "firefox".to_string()
+    } else {
+        browser_slug
+    };
+    let launch_path = dock_badge::prepare_executable(
+        &data_dir,
+        browser,
+        &browser_slug,
+        profile.key,
+        color,
+        badge_text,
+    );
+    let mut command = Command::new(&launch_path);
     command
         .arg("-profile")
         .arg(&profile_dir)
@@ -1349,6 +1398,14 @@ fn save_settings_blocking(app: AppHandle, settings: Settings) -> Result<String, 
         browser_path,
         internal_color: validate_color(&settings.internal_color)?,
         external_color: validate_color(&settings.external_color)?,
+        internal_badge_text: normalize_badge_text(
+            &settings.internal_badge_text,
+            INTERNAL_BADGE_TEXT,
+        ),
+        external_badge_text: normalize_badge_text(
+            &settings.external_badge_text,
+            EXTERNAL_BADGE_TEXT,
+        ),
     };
     write_settings(&app, &normalized)?;
     *state
@@ -1411,6 +1468,7 @@ fn open_env_blocking(
         .clone();
     let dns = validate_dns(&dns_for(&settings, &env))?;
     let color = validate_color(&color_for(&settings, &env))?;
+    let badge_text = badge_text_for(&settings, &env);
     let browser = resolve_browser(&settings)?;
 
     ensure_proxy(&app, &state, profile, &dns, &color)?;
@@ -1423,9 +1481,19 @@ fn open_env_blocking(
                 Some("split") => WindowLayout::SplitRight,
                 _ => WindowLayout::Single,
             };
-            launch_chromium(&browser, profile, profile.port, window_layout, &app)?
+            launch_chromium(
+                &browser,
+                profile,
+                profile.port,
+                &color,
+                &badge_text,
+                window_layout,
+                &app,
+            )?
         }
-        BrowserKind::Firefox => launch_firefox(&browser, profile, profile.port, &color, &app)?,
+        BrowserKind::Firefox => {
+            launch_firefox(&browser, profile, profile.port, &color, &badge_text, &app)?
+        }
     };
 
     record_browser_session(

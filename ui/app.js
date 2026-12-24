@@ -23,6 +23,10 @@ const internalColor = document.getElementById("internalColor");
 const externalColor = document.getElementById("externalColor");
 const internalColorText = document.getElementById("internalColorText");
 const externalColorText = document.getElementById("externalColorText");
+const internalBadgeText = document.getElementById("internalBadgeText");
+const externalBadgeText = document.getElementById("externalBadgeText");
+const internalBadgePreview = document.getElementById("internalBadgePreview");
+const externalBadgePreview = document.getElementById("externalBadgePreview");
 const internalDot = document.getElementById("internalDot");
 const externalDot = document.getElementById("externalDot");
 const stopProxiesBtn = document.getElementById("stopProxies");
@@ -159,6 +163,8 @@ const DEFAULTS = {
   browser_path: "",
   internal_color: "#2F7BFF",
   external_color: "#F05A4F",
+  internal_badge_text: "内",
+  external_badge_text: "外",
 };
 
 const AUTO = "__auto__";
@@ -178,7 +184,7 @@ let updateBusy = false;
 let updateInstallBusy = false;
 let updateInstallLink = null;
 let updateSource = readStorage("dualdns.updateSource", "auto");
-let currentVersion = "1.2.17";
+let currentVersion = "1.2.18";
 let currentPlatformLabel = "";
 let dismissedUpdate = readStorage("dualdns.dismissedUpdate", "");
 let pendingUpdateInfo = null;
@@ -413,6 +419,32 @@ function applyAccent(target, env, rawColor) {
   target.style.backgroundColor = color;
 }
 
+function badgeTextValue(input, fallback) {
+  const trimmed = String(input?.value || "").trim();
+  if (!trimmed) return fallback;
+  return Array.from(trimmed).slice(0, 2).join("");
+}
+
+function badgeForegroundFor(hex) {
+  const clean = normalizeHex(hex)?.slice(1) || "2F7BFF";
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return luminance > 0.62 ? "#141C29" : "#FFFFFF";
+}
+
+function refreshBadgePreviews() {
+  const internal = normalizeHex(internalColor.value) || DEFAULTS.internal_color;
+  const external = normalizeHex(externalColor.value) || DEFAULTS.external_color;
+  internalBadgePreview.textContent = badgeTextValue(internalBadgeText, DEFAULTS.internal_badge_text);
+  internalBadgePreview.style.backgroundColor = internal;
+  internalBadgePreview.style.color = badgeForegroundFor(internal);
+  externalBadgePreview.textContent = badgeTextValue(externalBadgeText, DEFAULTS.external_badge_text);
+  externalBadgePreview.style.backgroundColor = external;
+  externalBadgePreview.style.color = badgeForegroundFor(external);
+}
+
 function refreshAccents() {
   const internal = normalizeHex(internalColor.value) || DEFAULTS.internal_color;
   const external = normalizeHex(externalColor.value) || DEFAULTS.external_color;
@@ -420,6 +452,7 @@ function refreshAccents() {
   applyAccent(externalDot, "external", external);
   internalColorText.textContent = internal;
   externalColorText.textContent = external;
+  refreshBadgePreviews();
 }
 
 function refreshDemoDns() {
@@ -455,6 +488,8 @@ function currentSettings() {
           : selectedBrowserValue(),
     internal_color: normalizeHex(internalColor.value) || DEFAULTS.internal_color,
     external_color: normalizeHex(externalColor.value) || DEFAULTS.external_color,
+    internal_badge_text: badgeTextValue(internalBadgeText, DEFAULTS.internal_badge_text),
+    external_badge_text: badgeTextValue(externalBadgeText, DEFAULTS.external_badge_text),
   };
 }
 
@@ -463,6 +498,10 @@ function signature(settings) {
     internal_dns: settings.internal_dns,
     external_dns: settings.external_dns,
     browser_path: settings.browser_path,
+    internal_color: settings.internal_color,
+    external_color: settings.external_color,
+    internal_badge_text: settings.internal_badge_text,
+    external_badge_text: settings.external_badge_text,
     internal_color: normalizeHex(settings.internal_color),
     external_color: normalizeHex(settings.external_color),
   });
@@ -1018,6 +1057,8 @@ function applySettingsToUi(settings) {
   externalInput.value = settings.external_dns;
   internalColor.value = normalizeHex(settings.internal_color)?.toLowerCase() || "#2f7bff";
   externalColor.value = normalizeHex(settings.external_color)?.toLowerCase() || "#f05a4f";
+  internalBadgeText.value = settings.internal_badge_text || DEFAULTS.internal_badge_text;
+  externalBadgeText.value = settings.external_badge_text || DEFAULTS.external_badge_text;
   refreshAccents();
   refreshDemoDns();
 
@@ -2695,6 +2736,29 @@ function toggleLanRename() {
     syncDirty();
   });
   input.addEventListener("change", syncDirty);
+});
+
+[internalBadgeText, externalBadgeText].forEach((input) => {
+  let composing = false;
+  const clampBadgeInput = () => {
+    const chars = Array.from(input.value);
+    if (chars.length > 2) input.value = chars.slice(0, 2).join("");
+    refreshBadgePreviews();
+    syncDirty();
+  };
+  input.addEventListener("compositionstart", () => {
+    composing = true;
+  });
+  input.addEventListener("compositionend", () => {
+    composing = false;
+    clampBadgeInput();
+  });
+  input.addEventListener("input", (event) => {
+    if (composing || event.isComposing) return;
+    clampBadgeInput();
+  });
+  input.addEventListener("blur", clampBadgeInput);
+  input.addEventListener("change", clampBadgeInput);
 });
 
 browserSelect.addEventListener("change", () => {

@@ -184,7 +184,7 @@ let updateBusy = false;
 let updateInstallBusy = false;
 let updateInstallLink = null;
 let updateSource = readStorage("dualdns.updateSource", "auto");
-let currentVersion = "1.2.18";
+let currentVersion = "1.2.19";
 let currentPlatformLabel = "";
 let dismissedUpdate = readStorage("dualdns.dismissedUpdate", "");
 let pendingUpdateInfo = null;
@@ -3014,6 +3014,9 @@ initLanDropListener().catch(() => {});
 
 if (!/Mac|iPhone|iPad/.test(navigator.platform)) {
   bothShortcut.textContent = "Ctrl ↵";
+  document.querySelectorAll(".badge-label").forEach((el) => {
+    el.textContent = "任务栏角标文字";
+  });
 }
 
 function notifyUiReady() {

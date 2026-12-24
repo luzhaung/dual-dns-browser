@@ -1509,6 +1509,7 @@ fn open_env_blocking(
             pid,
         },
     );
+    dock_badge::apply_window_badge(profile.key, pid, &color, &badge_text, profile.label);
 
     if matches!(kind, BrowserKind::Chromium) {
         start_marker(&state, profile, &color, &dns, profile_dir);
@@ -1669,6 +1670,14 @@ fn restore_browser_sessions(app: AppHandle) {
                 PathBuf::from(&session.profile_dir),
             );
         }
+        let badge_text = badge_text_for(&settings, &session.env);
+        dock_badge::apply_window_badge(
+            profile.key,
+            session.pid,
+            &color,
+            &badge_text,
+            profile.label,
+        );
         restored.push(session);
     }
 

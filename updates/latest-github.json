@@ -1,21 +1,21 @@
 {
-  "version": "1.2.18",
-  "published_at": "2026-12-24T14:07:53.832Z",
-  "notes": "## v1.2.18\n\nmacOS 内外网浏览器 Dock 图标新增右下角自定义角标，一眼区分两个环境，并支持自定义角标文字。\n\n- macOS 打开内网、外网浏览器时，会在 Dock 图标右下角自动叠加带白边的圆形/胶囊角标（默认“内”/“外”），背景色自动跟随应用内设置的主题色。\n- 使用 APFS 轻量克隆（Copy-on-Write）生成专属浏览器副本，几乎不额外占用磁盘空间，完整保留浏览器原有签名、沙箱与登录态。\n- 主界面颜色卡片新增“Dock 角标文字”输入框（最多 2 个字符，兼容中文拼音输入法）和实时图标预览，修改保存后下次打开浏览器生效。\n- 原浏览器自动更新后，下次启动会自动刷新副本与角标图标。",
-  "release_page": "https://github.com/luzhaung/dual-dns-browser/releases/tag/v1.2.18",
+  "version": "1.2.19",
+  "published_at": "2026-12-24T14:30:14.324Z",
+  "notes": "## v1.2.19\n\n补齐 Windows 内外网浏览器任务栏右下角自定义角标，与 macOS 保持一致的环境区分体验。\n\n- Windows 打开内网、外网浏览器后，自动通过任务栏原生接口（`ITaskbarList3::SetOverlayIcon`）在浏览器任务栏图标右下角叠加白边 + 主题色圆形/胶囊角标（默认“内”/“外”）。\n- 支持自定义最多 2 个字符（中文与英文均可），按背景亮度自动切换文字颜色，应用内更新重启恢复的浏览器窗口也会自动重新挂上角标。\n- Windows 端界面标签自动显示为“任务栏角标文字”。",
+  "release_page": "https://github.com/luzhaung/dual-dns-browser/releases/tag/v1.2.19",
   "downloads": {
-    "macos-aarch64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.18/DualDNS-Browser-1.2.18-macOS-AppleSilicon.dmg",
-    "macos-x86_64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.18/DualDNS-Browser-1.2.18-macOS-Intel.dmg",
-    "windows-x86_64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.18/DualDNS-Browser-1.2.18-Windows-x64-Setup.exe"
+    "macos-aarch64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.19/DualDNS-Browser-1.2.19-macOS-AppleSilicon.dmg",
+    "macos-x86_64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.19/DualDNS-Browser-1.2.19-macOS-Intel.dmg",
+    "windows-x86_64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.19/DualDNS-Browser-1.2.19-Windows-x64-Setup.exe"
   },
   "checksums": {
-    "macos-aarch64": "8a784c4e329f5c4f283918aa5d525d99c8db4252a442079c7af3e01e2139d501",
-    "macos-x86_64": "6543ae4228e885aee89b4b6270586f748d3809f26aef1f90df79fddb5b44a877",
-    "windows-x86_64": "e4ed673438bd12baae530c7f2ee2b48ddb90bf79ee3527b7849936422312cbce"
+    "macos-aarch64": "481463d932bbdb9b1218d632c2c733567e752ffff43582486977eeb70df13a0b",
+    "macos-x86_64": "6cbf78df1489d3a3174de8c11fc235a4d4fd04c329c6336b6ef9a9fdca97a5f3",
+    "windows-x86_64": "5b2dbf6673b96e0fa66aa1a96b417d55051a4b73f5f40d55a1f86306a9ea045e"
   },
   "sizes": {
-    "macos-aarch64": 7642636,
-    "macos-x86_64": 8262112,
-    "windows-x86_64": 4666567
+    "macos-aarch64": 7642701,
+    "macos-x86_64": 8261972,
+    "windows-x86_64": 4668555
   }
 }

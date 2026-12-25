@@ -198,7 +198,7 @@ let stagedUpdate = null;
 let updateInstallLink = null;
 let updateSource = readStorage("dualdns.updateSource", "auto");
 let autoUpdateEnabled = readStorage(AUTO_UPDATE_KEY, "1") !== "0";
-let currentVersion = "1.2.21";
+let currentVersion = "1.2.22";
 let currentPlatformLabel = "";
 let dismissedUpdate = readStorage("dualdns.dismissedUpdate", "");
 let pendingUpdateInfo = null;

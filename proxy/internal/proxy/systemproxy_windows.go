@@ -9,22 +9,34 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-func systemHTTPProxy() string {
+func systemHTTPProxyConfig() systemProxyConfig {
 	key, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Internet Settings`, registry.QUERY_VALUE)
 	if err != nil {
-		return ""
+		return systemProxyConfig{}
 	}
 	defer key.Close()
 
+	var bypass []string
+	if override, _, err := key.GetStringValue("ProxyOverride"); err == nil && override != "" {
+		for _, part := range strings.FieldsFunc(override, func(r rune) bool { return r == ';' || r == ',' }) {
+			if entry := strings.TrimSpace(part); entry != "" {
+				bypass = append(bypass, entry)
+			}
+		}
+	}
+
 	enabled, _, err := key.GetIntegerValue("ProxyEnable")
 	if err != nil || enabled == 0 {
-		return ""
+		return systemProxyConfig{Bypass: bypass}
 	}
 	server, _, err := key.GetStringValue("ProxyServer")
 	if err != nil {
-		return ""
+		return systemProxyConfig{Bypass: bypass}
 	}
-	return parseWindowsProxy(server)
+	return systemProxyConfig{
+		Addr:   parseWindowsProxy(server),
+		Bypass: bypass,
+	}
 }
 
 func parseWindowsProxy(server string) string {

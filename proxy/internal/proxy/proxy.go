@@ -209,17 +209,25 @@ func (r *dnsResolver) exchangeWithEgress(ctx context.Context, request *mdns.Msg,
 	return response, nil
 }
 
+type systemProxyConfig struct {
+	Addr   string
+	Bypass []string
+}
+
+const upstreamHostTTL = 10 * time.Minute
+
 type proxyServer struct {
-	dns          string
-	color        string
-	env          string
-	resolver     *dnsResolver
-	shutdown     func()
-	upstreamMode string
-	upstreamMu   sync.Mutex
-	upstream     string
-	badUpstreams map[string]time.Time
-	egress       *egressTracker
+	dns           string
+	color         string
+	env           string
+	resolver      *dnsResolver
+	shutdown      func()
+	upstreamMode  string
+	upstreamMu    sync.Mutex
+	upstream      string
+	badUpstreams  map[string]time.Time
+	upstreamHosts map[string]time.Time
+	egress        *egressTracker
 }
 
 // Run starts the local DNS-aware HTTP/HTTPS proxy.
@@ -230,7 +238,7 @@ func Run(args []string) {
 	listen := fs.String("listen", "127.0.0.1", "listen address")
 	color := fs.String("color", "#2F7BFF", "environment accent color")
 	env := fs.String("env", "internal", "environment: internal or external")
-	upstream := fs.String("upstream", "off", "external upstream proxy: off, auto, or host:port")
+	upstream := fs.String("upstream", "fallback", "external upstream proxy: fallback, auto, off, or host:port")
 	_ = fs.Parse(args)
 
 	if *dns == "" {
@@ -255,13 +263,14 @@ func Run(args []string) {
 	}
 
 	handler := &proxyServer{
-		dns:          *dns,
-		color:        normalizeColor(*color),
-		env:          envName,
-		resolver:     newDNSResolver(*dns, egress),
-		upstreamMode: upstreamMode,
-		badUpstreams: make(map[string]time.Time),
-		egress:       egress,
+		dns:           *dns,
+		color:         normalizeColor(*color),
+		env:           envName,
+		resolver:      newDNSResolver(*dns, egress),
+		upstreamMode:  upstreamMode,
+		badUpstreams:  make(map[string]time.Time),
+		upstreamHosts: make(map[string]time.Time),
+		egress:        egress,
 	}
 	addr := net.JoinHostPort(*listen, strconv.Itoa(*port))
 	server := &http.Server{
@@ -470,28 +479,57 @@ func (p *proxyServer) resolve(ctx context.Context, host string) ([]net.IP, error
 	return p.resolver.lookup(ctx, host)
 }
 
-func (p *proxyServer) dial(ctx context.Context, host, port string) (net.Conn, error) {
-	if p.env == "external" && p.upstreamMode != "off" {
+func (p *proxyServer) dial(ctx context.Context, host, port string) (net.Conn, bool, error) {
+	allowUpstream := p.env == "external" && p.upstreamMode != "off" && !p.shouldBypassUpstream(host)
+	if allowUpstream && (p.upstreamMode != "fallback" || p.isUpstreamHost(host)) {
 		if conn, upstream, err := p.dialViaUpstream(ctx, host, port); err == nil {
 			log.Printf("%s:%s -> 本机代理 %s", host, port, upstream)
-			return conn, nil
+			return conn, true, nil
 		} else if upstream != "" {
 			log.Printf("本机代理 %s 连接 %s:%s 失败: %v，改用直连", upstream, host, port, err)
+			p.clearUpstreamHost(host)
 		}
 	}
-	return p.dialDirect(ctx, host, port)
+
+	canFallback := allowUpstream && p.upstreamMode == "fallback" && p.hasAvailableUpstream()
+	perIPTimeout := 5 * time.Second
+	maxIPs := 0
+	if canFallback {
+		perIPTimeout = 2 * time.Second
+		maxIPs = 2
+	}
+
+	conn, err := p.dialDirectWithLimits(ctx, host, port, perIPTimeout, maxIPs)
+	if err == nil {
+		return conn, false, nil
+	}
+	if canFallback {
+		if upConn, upstream, upErr := p.dialViaUpstream(ctx, host, port); upErr == nil {
+			p.markUpstreamHost(host)
+			log.Printf("%s:%s -> 直连失败(%v)，已自动切换本机代理 %s", host, port, err, upstream)
+			return upConn, true, nil
+		}
+	}
+	return nil, false, err
 }
 
 func (p *proxyServer) dialDirect(ctx context.Context, host, port string) (net.Conn, error) {
+	return p.dialDirectWithLimits(ctx, host, port, 5*time.Second, 0)
+}
+
+func (p *proxyServer) dialDirectWithLimits(ctx context.Context, host, port string, perIPTimeout time.Duration, maxIPs int) (net.Conn, error) {
 	ips, err := p.resolve(ctx, host)
 	if err != nil {
 		return nil, err
+	}
+	if maxIPs > 0 && len(ips) > maxIPs {
+		ips = ips[:maxIPs]
 	}
 	egress := p.egress.current()
 	var failures []string
 	for _, ip := range ips {
 		target := net.JoinHostPort(ip.String(), port)
-		conn, err := p.dialerFor(ip, egress, 5*time.Second).DialContext(ctx, "tcp", target)
+		conn, err := p.dialerFor(ip, egress, perIPTimeout).DialContext(ctx, "tcp", target)
 		if err == nil {
 			log.Printf("%s:%s -> %s", host, port, ip)
 			return conn, nil
@@ -501,14 +539,14 @@ func (p *proxyServer) dialDirect(ctx context.Context, host, port string) (net.Co
 			if !sameEgressBinding(egress, refreshed) {
 				p.resolver.clearCache()
 				egress = refreshed
-				conn, err = p.dialerFor(ip, egress, 5*time.Second).DialContext(ctx, "tcp", target)
+				conn, err = p.dialerFor(ip, egress, perIPTimeout).DialContext(ctx, "tcp", target)
 				if err == nil {
 					log.Printf("%s:%s -> %s", host, port, ip)
 					return conn, nil
 				}
 			}
 			if isBindError(err) || (isNetworkRouteError(err) && ip.IsPrivate()) {
-				conn, err = (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", target)
+				conn, err = (&net.Dialer{Timeout: perIPTimeout}).DialContext(ctx, "tcp", target)
 				if err == nil {
 					log.Printf("%s:%s -> %s (默认路由)", host, port, ip)
 					return conn, nil
@@ -536,7 +574,9 @@ func (p *proxyServer) dialerFor(ip net.IP, egress *egressBinding, timeout time.D
 func normalizeUpstreamMode(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
 	switch value {
-	case "", "auto":
+	case "", "fallback", "smart":
+		return "fallback"
+	case "auto":
 		return "auto"
 	case "off", "none", "direct", "disabled":
 		return "off"
@@ -578,19 +618,155 @@ var commonUpstreamAddrs = []string{
 
 var systemProxyCache struct {
 	mu    sync.Mutex
-	value string
+	value systemProxyConfig
 	at    time.Time
 }
 
-func cachedSystemHTTPProxy() string {
+func cachedSystemProxyConfig() systemProxyConfig {
 	systemProxyCache.mu.Lock()
 	defer systemProxyCache.mu.Unlock()
-	if time.Since(systemProxyCache.at) < 60*time.Second {
+	if !systemProxyCache.at.IsZero() && time.Since(systemProxyCache.at) < 30*time.Second {
 		return systemProxyCache.value
 	}
-	systemProxyCache.value = systemHTTPProxy()
+	systemProxyCache.value = systemHTTPProxyConfig()
 	systemProxyCache.at = time.Now()
 	return systemProxyCache.value
+}
+
+func normalizeHostKey(host string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]")), ".")
+}
+
+func (p *proxyServer) shouldBypassUpstream(host string) bool {
+	h := normalizeHostKey(host)
+	if h == "" || h == "localhost" || strings.HasSuffix(h, ".local") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	if ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()) {
+		return true
+	}
+
+	patterns := make([]string, 0, 16)
+	patterns = append(patterns, cachedSystemProxyConfig().Bypass...)
+	for _, key := range []string{"NO_PROXY", "no_proxy"} {
+		if raw := strings.TrimSpace(os.Getenv(key)); raw != "" {
+			for _, part := range strings.Split(raw, ",") {
+				if entry := strings.TrimSpace(part); entry != "" {
+					patterns = append(patterns, entry)
+				}
+			}
+		}
+	}
+	for _, pattern := range patterns {
+		if matchesBypassPattern(h, ip, pattern) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesBypassPattern(host string, ip net.IP, pattern string) bool {
+	p := strings.ToLower(strings.TrimSpace(pattern))
+	if p == "" {
+		return false
+	}
+	if p == "<local>" {
+		return !strings.Contains(host, ".")
+	}
+	if strings.Contains(p, "/") {
+		if ip != nil {
+			if _, ipNet, err := net.ParseCIDR(p); err == nil && ipNet.Contains(ip) {
+				return true
+			}
+		}
+		return false
+	}
+	if strings.HasPrefix(p, "*.") {
+		suffix := p[2:]
+		return suffix != "" && (host == suffix || strings.HasSuffix(host, "."+suffix))
+	}
+	if strings.HasPrefix(p, ".") {
+		suffix := p[1:]
+		return suffix != "" && (host == suffix || strings.HasSuffix(host, "."+suffix))
+	}
+	if strings.Contains(p, "*") {
+		return wildcardMatch(host, p)
+	}
+	return host == p
+}
+
+func wildcardMatch(text, pattern string) bool {
+	parts := strings.Split(pattern, "*")
+	if len(parts) == 1 {
+		return text == pattern
+	}
+	if parts[0] != "" && !strings.HasPrefix(text, parts[0]) {
+		return false
+	}
+	text = text[len(parts[0]):]
+	last := parts[len(parts)-1]
+	if last != "" {
+		if !strings.HasSuffix(text, last) {
+			return false
+		}
+		text = text[:len(text)-len(last)]
+	}
+	for _, mid := range parts[1 : len(parts)-1] {
+		if mid == "" {
+			continue
+		}
+		idx := strings.Index(text, mid)
+		if idx < 0 {
+			return false
+		}
+		text = text[idx+len(mid):]
+	}
+	return true
+}
+
+func (p *proxyServer) isUpstreamHost(host string) bool {
+	key := normalizeHostKey(host)
+	p.upstreamMu.Lock()
+	defer p.upstreamMu.Unlock()
+	until, ok := p.upstreamHosts[key]
+	if !ok {
+		return false
+	}
+	if time.Now().After(until) {
+		delete(p.upstreamHosts, key)
+		return false
+	}
+	return true
+}
+
+func (p *proxyServer) markUpstreamHost(host string) {
+	key := normalizeHostKey(host)
+	if key == "" {
+		return
+	}
+	p.upstreamMu.Lock()
+	if p.upstreamHosts == nil {
+		p.upstreamHosts = make(map[string]time.Time)
+	}
+	p.upstreamHosts[key] = time.Now().Add(upstreamHostTTL)
+	p.upstreamMu.Unlock()
+}
+
+func (p *proxyServer) clearUpstreamHost(host string) {
+	key := normalizeHostKey(host)
+	p.upstreamMu.Lock()
+	delete(p.upstreamHosts, key)
+	p.upstreamMu.Unlock()
+}
+
+func (p *proxyServer) hasAvailableUpstream() bool {
+	for _, addr := range p.upstreamCandidates() {
+		if !p.upstreamBlocked(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *proxyServer) upstreamCandidates() []string {
@@ -598,16 +774,22 @@ func (p *proxyServer) upstreamCandidates() []string {
 		return nil
 	}
 
-	raw := make([]string, 0, 8)
-	if p.upstreamMode != "auto" {
+	raw := make([]string, 0, 10)
+	if p.upstreamMode != "auto" && p.upstreamMode != "fallback" {
 		raw = append(raw, p.upstreamMode)
 	} else {
+		p.upstreamMu.Lock()
+		lastGood := p.upstream
+		p.upstreamMu.Unlock()
+		if lastGood != "" {
+			raw = append(raw, lastGood)
+		}
 		for _, key := range []string{"DUALDNS_UPSTREAM_PROXY", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
 			if value := strings.TrimSpace(os.Getenv(key)); value != "" {
 				raw = append(raw, value)
 			}
 		}
-		if value := cachedSystemHTTPProxy(); value != "" {
+		if value := cachedSystemProxyConfig().Addr; value != "" {
 			raw = append(raw, value)
 		}
 		raw = append(raw, commonUpstreamAddrs...)
@@ -660,6 +842,12 @@ func (p *proxyServer) upstreamSummary() string {
 	}
 	p.upstreamMu.Lock()
 	defer p.upstreamMu.Unlock()
+	if p.upstreamMode == "fallback" {
+		if p.upstream != "" {
+			return "fallback(" + p.upstream + ")"
+		}
+		return "fallback"
+	}
 	if p.upstream != "" {
 		return p.upstream
 	}
@@ -774,6 +962,35 @@ func splitTarget(target string, defaultPort string) (string, string, error) {
 	return "", "", err
 }
 
+func readInitialClientFlight(conn net.Conn, reader io.Reader, timeout time.Duration) ([]byte, error) {
+	_ = conn.SetReadDeadline(time.Now().Add(timeout))
+	defer func() { _ = conn.SetReadDeadline(time.Time{}) }()
+
+	buf := make([]byte, 4096)
+	n, err := reader.Read(buf)
+	if err != nil {
+		if ne, ok := err.(net.Error); ok && ne.Timeout() && n == 0 {
+			return nil, nil
+		}
+		return buf[:n], err
+	}
+	data := append([]byte(nil), buf[:n]...)
+	// If this looks like a TLS Handshake record (0x16, version 0x03 0x00..0x04),
+	// ensure we capture the complete ClientHello record (e.g. PQ hybrid ~1800 bytes)
+	// before forwarding so it can be replayed cleanly on upstream fallback.
+	if len(data) >= 5 && data[0] == 0x16 && data[1] == 0x03 && data[2] <= 0x04 {
+		recordLen := int(data[3])<<8 | int(data[4])
+		totalLen := 5 + recordLen
+		if recordLen > 0 && totalLen <= 32768 && len(data) < totalLen {
+			rest := make([]byte, totalLen-len(data))
+			if _, rerr := io.ReadFull(reader, rest); rerr == nil {
+				data = append(data, rest...)
+			}
+		}
+	}
+	return data, nil
+}
+
 func (p *proxyServer) handleConnect(w http.ResponseWriter, r *http.Request) {
 	host, port, err := splitTarget(r.Host, "443")
 	if err != nil {
@@ -783,7 +1000,7 @@ func (p *proxyServer) handleConnect(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	upstream, err := p.dial(ctx, host, port)
+	upstream, usedUpstream, err := p.dial(ctx, host, port)
 	if err != nil {
 		log.Printf("CONNECT %s:%s 失败: %v", host, port, err)
 		http.Error(w, err.Error(), http.StatusBadGateway)
@@ -811,6 +1028,61 @@ func (p *proxyServer) handleConnect(w http.ResponseWriter, r *http.Request) {
 	var clientReader io.Reader = client
 	if buffered.Reader.Buffered() > 0 {
 		clientReader = io.MultiReader(buffered.Reader, client)
+	}
+
+	// If direct connection succeeded on an external fallback host, verify the
+	// first handshake round-trip (e.g. TLS ClientHello -> ServerHello). When
+	// DNS poisoning or DPI resets the direct connection before any server byte
+	// arrives, transparently replay the buffered ClientHello via the local
+	// upstream proxy so the very first request succeeds without error.
+	if !usedUpstream && p.env == "external" && p.upstreamMode == "fallback" && !p.shouldBypassUpstream(host) && p.hasAvailableUpstream() {
+		initial, readErr := readInitialClientFlight(client, clientReader, 1500*time.Millisecond)
+		if readErr != nil && len(initial) == 0 {
+			_ = client.Close()
+			_ = upstream.Close()
+			return
+		}
+		if len(initial) > 0 {
+			_ = upstream.SetDeadline(time.Now().Add(3 * time.Second))
+			_, writeErr := upstream.Write(initial)
+			var serverFirst [4096]byte
+			var n int
+			var firstReadErr error
+			if writeErr == nil {
+				n, firstReadErr = upstream.Read(serverFirst[:])
+			}
+			_ = upstream.SetDeadline(time.Time{})
+
+			if writeErr == nil && n > 0 {
+				if _, cerr := client.Write(serverFirst[:n]); cerr != nil {
+					_ = client.Close()
+					_ = upstream.Close()
+					return
+				}
+			} else {
+				triggerErr := writeErr
+				if triggerErr == nil {
+					triggerErr = firstReadErr
+				}
+				_ = upstream.Close()
+				fbCtx, fbCancel := context.WithTimeout(context.Background(), 12*time.Second)
+				upConn, upAddr, upErr := p.dialViaUpstream(fbCtx, host, port)
+				fbCancel()
+				if upErr != nil {
+					log.Printf("CONNECT %s:%s 直连握手失败(%v)，本机代理回退失败: %v", host, port, triggerErr, upErr)
+					_ = client.Close()
+					return
+				}
+				if _, werr := upConn.Write(initial); werr != nil {
+					_ = upConn.Close()
+					_ = client.Close()
+					return
+				}
+				p.markUpstreamHost(host)
+				log.Printf("%s:%s -> 直连握手失败(%v)，已自动切换本机代理 %s", host, port, triggerErr, upAddr)
+				upstream = upConn
+			}
+		}
 	}
 
 	done := make(chan struct{}, 1)
@@ -841,13 +1113,12 @@ func (p *proxyServer) handleHTTP(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	upstream, err := p.dial(ctx, host, port)
+	upstream, usedUpstream, err := p.dial(ctx, host, port)
 	if err != nil {
 		log.Printf("HTTP %s:%s 失败: %v", host, port, err)
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	defer upstream.Close()
 
 	out := r.Clone(r.Context())
 	out.RequestURI = ""
@@ -858,16 +1129,30 @@ func (p *proxyServer) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	out.Header.Set("Connection", "close")
 	out.Close = true
 
-	if err := out.Write(upstream); err != nil {
-		log.Printf("HTTP %s:%s 转发请求失败: %v", host, port, err)
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
+	writeAndRead := func(conn net.Conn) (*http.Response, error) {
+		if err := out.Write(conn); err != nil {
+			return nil, err
+		}
+		reader := bufio.NewReader(conn)
+		return http.ReadResponse(reader, out)
 	}
 
-	reader := bufio.NewReader(upstream)
-	resp, err := http.ReadResponse(reader, out)
+	resp, err := writeAndRead(upstream)
+	if err != nil && !usedUpstream && (r.Body == nil || r.ContentLength == 0) &&
+		p.env == "external" && p.upstreamMode == "fallback" && !p.shouldBypassUpstream(host) && p.hasAvailableUpstream() {
+		_ = upstream.Close()
+		if upConn, upAddr, upErr := p.dialViaUpstream(ctx, host, port); upErr == nil {
+			upstream = upConn
+			resp, err = writeAndRead(upstream)
+			if err == nil {
+				p.markUpstreamHost(host)
+				log.Printf("HTTP %s:%s -> 直连响应失败，已自动切换本机代理 %s", host, port, upAddr)
+			}
+		}
+	}
+	defer upstream.Close()
 	if err != nil {
-		log.Printf("HTTP %s:%s 读取响应失败: %v", host, port, err)
+		log.Printf("HTTP %s:%s 转发或读取响应失败: %v", host, port, err)
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}

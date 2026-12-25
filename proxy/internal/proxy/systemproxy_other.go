@@ -2,6 +2,6 @@
 
 package proxy
 
-func systemHTTPProxy() string {
-	return ""
+func systemHTTPProxyConfig() systemProxyConfig {
+	return systemProxyConfig{}
 }

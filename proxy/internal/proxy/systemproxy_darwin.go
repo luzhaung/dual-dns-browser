@@ -8,19 +8,40 @@ import (
 	"strings"
 )
 
-func systemHTTPProxy() string {
+func systemHTTPProxyConfig() systemProxyConfig {
 	output, err := exec.Command("scutil", "--proxy").Output()
 	if err != nil {
-		return ""
+		return systemProxyConfig{}
 	}
 
 	values := make(map[string]string)
-	for _, line := range strings.Split(string(output), "\n") {
+	var bypass []string
+	inExceptions := false
+	for _, rawLine := range strings.Split(string(output), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if inExceptions {
+			if line == "}" {
+				inExceptions = false
+				continue
+			}
+			if _, val, ok := strings.Cut(line, ":"); ok {
+				if entry := strings.TrimSpace(val); entry != "" {
+					bypass = append(bypass, entry)
+				}
+			}
+			continue
+		}
 		key, value, ok := strings.Cut(line, ":")
 		if !ok {
 			continue
 		}
-		values[strings.TrimSpace(key)] = strings.TrimSpace(value)
+		k := strings.TrimSpace(key)
+		v := strings.TrimSpace(value)
+		if k == "ExceptionsList" && strings.Contains(v, "{") {
+			inExceptions = true
+			continue
+		}
+		values[k] = v
 	}
 
 	host := values["HTTPSProxy"]
@@ -31,8 +52,12 @@ func systemHTTPProxy() string {
 		port = values["HTTPPort"]
 		enabled = values["HTTPEnable"] == "1"
 	}
-	if host == "" || port == "" || !enabled {
-		return ""
+	addr := ""
+	if host != "" && port != "" && enabled {
+		addr = net.JoinHostPort(host, port)
 	}
-	return net.JoinHostPort(host, port)
+	return systemProxyConfig{
+		Addr:   addr,
+		Bypass: bypass,
+	}
 }

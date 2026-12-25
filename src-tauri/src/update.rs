@@ -764,21 +764,26 @@ fn validate_install_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_artifact(url: &str) -> Result<&'static str, String> {
-    let path = url
-        .split_once('?')
-        .map(|(path, _)| path)
-        .unwrap_or(url)
-        .to_ascii_lowercase();
+fn validate_artifact_extension(ext: Option<&str>) -> Result<&'static str, String> {
+    let ext = ext.unwrap_or("").to_ascii_lowercase();
     match platform_key() {
-        "macos-aarch64" | "macos-x86_64" if path.ends_with(".dmg") => Ok("dmg"),
-        "windows-x86_64" if path.ends_with(".exe") => Ok("exe"),
+        "macos-aarch64" | "macos-x86_64" if ext == "dmg" => Ok("dmg"),
+        "windows-x86_64" if ext == "exe" => Ok("exe"),
         "macos-aarch64" | "macos-x86_64" => {
             Err("当前平台的更新包不是有效的 DMG 安装包".to_string())
         }
         "windows-x86_64" => Err("当前平台的更新包不是有效的 EXE 安装包".to_string()),
         _ => Err("当前系统暂不支持应用内更新".to_string()),
     }
+}
+
+fn validate_artifact_path(path: &Path) -> Result<&'static str, String> {
+    validate_artifact_extension(path.extension().and_then(|value| value.to_str()))
+}
+
+fn validate_artifact(url: &str) -> Result<&'static str, String> {
+    let path = url.split_once('?').map(|(path, _)| path).unwrap_or(url);
+    validate_artifact_path(Path::new(path))
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
@@ -1612,7 +1617,7 @@ where
     if !canonical_file.starts_with(&canonical_dir) || !canonical_file.is_file() {
         return Err("更新包路径不在应用受信任的暂存目录内，已阻止安装".to_string());
     }
-    let _ = validate_artifact(&canonical_file.to_string_lossy())?;
+    let _ = validate_artifact_path(&canonical_file)?;
 
     emit_download_progress(app, "verifying", 1, 1);
     let actual_sha256 = sha256_file(&canonical_file)?;
@@ -1955,5 +1960,17 @@ mod tests {
             "https://github.com/someone/else/releases/download/v1/app.dmg"
         )
         .is_err());
+    }
+
+    #[test]
+    fn validate_artifact_path_handles_windows_verbatim_prefix() {
+        let win_exe = Path::new(r"\\?\C:\Users\demo\AppData\Local\com.dualdns.browser\updates\staged\DualDNS-Browser-1.2.23.exe");
+        assert_eq!(win_exe.extension().and_then(|v| v.to_str()), Some("exe"));
+        let mac_dmg = Path::new("/Users/demo/Library/Application Support/com.dualdns.browser/updates/staged/DualDNS-Browser-1.2.23.dmg");
+        assert_eq!(mac_dmg.extension().and_then(|v| v.to_str()), Some("dmg"));
+        #[cfg(target_os = "windows")]
+        assert_eq!(validate_artifact_path(win_exe).as_deref(), Ok("exe"));
+        #[cfg(target_os = "macos")]
+        assert_eq!(validate_artifact_path(mac_dmg).as_deref(), Ok("dmg"));
     }
 }

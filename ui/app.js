@@ -198,7 +198,7 @@ let stagedUpdate = null;
 let updateInstallLink = null;
 let updateSource = readStorage("dualdns.updateSource", "auto");
 let autoUpdateEnabled = readStorage(AUTO_UPDATE_KEY, "1") !== "0";
-let currentVersion = "1.2.23";
+let currentVersion = "1.2.24";
 let currentPlatformLabel = "";
 let dismissedUpdate = readStorage("dualdns.dismissedUpdate", "");
 let pendingUpdateInfo = null;
@@ -700,13 +700,17 @@ function openUpdates() {
   syncModalLock();
   window.requestAnimationFrame(() => updateDialog.focus());
   if (updateInfo) {
+    const isStaged = stagedUpdate && stagedUpdate.version === updateInfo.latest_version;
     setUpdateStatus(
       updateInfo.update_available ? "" : "success",
-      updateInfo.update_available
-        ? `发现新版本 v${updateInfo.latest_version}，可下载安装。`
-        : `已是最新版本（v${updateInfo.latest_version}）。`,
+      isStaged
+        ? `新版本 v${updateInfo.latest_version} 已下载完成，点击“立即重启并更新”即可生效。`
+        : updateInfo.update_available
+          ? `发现新版本 v${updateInfo.latest_version}，可下载安装。`
+          : `已是最新版本（v${updateInfo.latest_version}）。`,
     );
-  } else {
+  }
+  if (!updateBusy && !updateInstallBusy) {
     checkForUpdates();
   }
 }
@@ -973,14 +977,20 @@ async function stageUpdateInBackground(result) {
     showUpdateBanner(result);
     return;
   }
+  if (stagedUpdate && stagedUpdate.version !== result.latest_version) {
+    stagedUpdate = null;
+  }
   updateBgDownloading = true;
+  let shouldDownloadNewer = null;
   try {
     const downloaded = await invoke("download_update_background", {
       url: currentDownload.url,
       sha256: currentDownload.sha256,
       version: result.latest_version,
     });
-    if (downloaded?.path) {
+    if (updateInfo && updateInfo.latest_version !== result.latest_version) {
+      shouldDownloadNewer = updateInfo;
+    } else if (downloaded?.path) {
       stagedUpdate = downloaded;
       renderUpdateResult(result);
       showToast(`新版本 v${result.latest_version} 已下载完成，重启后即可更新`, "success");
@@ -989,6 +999,21 @@ async function stageUpdateInBackground(result) {
     console.warn("后台自动下载更新失败", error);
   } finally {
     updateBgDownloading = false;
+  }
+  if (shouldDownloadNewer && shouldDownloadNewer.update_available) {
+    stageUpdateInBackground(shouldDownloadNewer);
+  }
+}
+
+async function fetchLatestBeforeInstall(timeoutMs = 4000) {
+  if (!invoke) return null;
+  try {
+    return await Promise.race([
+      invoke("check_for_updates", { source: updateSource }),
+      new Promise((resolve) => window.setTimeout(() => resolve(null), timeoutMs)),
+    ]);
+  } catch {
+    return null;
   }
 }
 
@@ -1003,12 +1028,31 @@ async function installUpdate() {
     return;
   }
 
-  const useStaged = stagedUpdate && stagedUpdate.version === updateInfo.latest_version;
+  let useStaged = Boolean(stagedUpdate && stagedUpdate.version === updateInfo.latest_version);
   updateInstallBusy = true;
   updateInstallButton.disabled = true;
-  updateInstallLabel.textContent = useStaged ? "正在验证并重启更新…" : "正在下载更新…";
   updateCheck.disabled = true;
   updateSourceSelect.disabled = true;
+
+  if (useStaged) {
+    updateInstallLabel.textContent = "正在核对最新版本…";
+    setUpdateProgress(100, "正在确认是否为最新版本…", true);
+    setUpdateStatus("", "正在确认是否有更新的版本…");
+    const latest = await fetchLatestBeforeInstall(4000);
+    if (latest?.update_available && latest.latest_version !== stagedUpdate.version) {
+      const newerDownload = (latest.downloads || []).find((item) => item.current);
+      if (newerDownload?.installable) {
+        updateInfo = latest;
+        stagedUpdate = null;
+        useStaged = false;
+        renderUpdateResult(latest);
+        updateInstallButton.disabled = true;
+        showToast(`检测到更新版本 v${latest.latest_version}，将直接升级到最新版`, "success");
+      }
+    }
+  }
+
+  updateInstallLabel.textContent = useStaged ? "正在验证并重启更新…" : "正在下载更新…";
   setUpdateProgress(
     useStaged ? 100 : 0,
     useStaged ? "正在校验已下载的安装包…" : "正在连接更新源…",
@@ -1037,7 +1081,10 @@ async function installUpdate() {
     updateInstallLabel.textContent = "更新已准备完成";
     setUpdateStatus("success", result.message);
   } catch (error) {
-    if (useStaged) stagedUpdate = null;
+    if (useStaged) {
+      stagedUpdate = null;
+      updateInstallHint.textContent = "应用内下载 · 自动校验 · 安装后重启";
+    }
     updateInstallButton.disabled = false;
     updateInstallLabel.textContent = "重试更新";
     setUpdateProgress(0, "下载未完成");
@@ -1082,6 +1129,9 @@ async function checkForUpdates({ startup = false } = {}) {
     const result = await invoke("check_for_updates", { source: updateSource });
     updateInfo = result;
     currentVersion = result.current_version;
+    if (stagedUpdate && stagedUpdate.version !== result.latest_version) {
+      stagedUpdate = null;
+    }
     renderUpdateResult(result);
     if (!startup) {
       const isStaged = stagedUpdate && stagedUpdate.version === result.latest_version;

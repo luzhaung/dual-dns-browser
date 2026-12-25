@@ -1,21 +1,21 @@
 {
-  "version": "1.2.22",
-  "published_at": "2026-12-25T07:25:19.254Z",
-  "notes": "## v1.2.22\n\n修复外网浏览器无法访问 Google 等海外网站的问题，同时保持内外网严格隔离。\n\n- 外网代理默认升级为“直连优先、失败自动回退本机代理”模式：可直连的公网站点继续走外网 DNS 经物理网卡直连，不受本机 hosts 与内网 DNS 规则影响。\n- 当海外站点（如 Google）因 DNS 污染或握手重置导致直连失败时，自动将首次请求透明切换至本机系统代理/Clash 等本地代理端口并缓存路由，首次打开即可直接访问。\n- 严格遵守系统代理绕过列表（macOS `ExceptionsList`、Windows `ProxyOverride`、`NO_PROXY` 及私网地址），命中的域名绝不走本机代理；内网代理保持只走内网 DNS 不变。",
-  "release_page": "https://gitee.com/phpbest/dual-dns-browser/releases/tag/v1.2.22",
+  "version": "1.2.23",
+  "published_at": "2026-12-25T07:45:55.023Z",
+  "notes": "## v1.2.23\n\n修复外网浏览器访问 Google 时，并发请求被取消导致本机代理被误判不可用的问题。\n\n- 浏览器取消并发探测连接或远端超时时，不再将本机代理（如 Clash `127.0.0.1:7890`）标记为不可用，仅在本机代理端口本身无法连接时才跳过。\n- 被污染 IP 返回 TLS Alert（如错连他站拒收 SNI）时，也自动切换至本机代理完成握手。",
+  "release_page": "https://gitee.com/phpbest/dual-dns-browser/releases/tag/v1.2.23",
   "downloads": {
-    "macos-aarch64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.22/DualDNS-Browser-1.2.22-macOS-AppleSilicon.dmg",
-    "macos-x86_64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.22/DualDNS-Browser-1.2.22-macOS-Intel.dmg",
-    "windows-x86_64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.22/DualDNS-Browser-1.2.22-Windows-x64-Setup.exe"
+    "macos-aarch64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.23/DualDNS-Browser-1.2.23-macOS-AppleSilicon.dmg",
+    "macos-x86_64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.23/DualDNS-Browser-1.2.23-macOS-Intel.dmg",
+    "windows-x86_64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.23/DualDNS-Browser-1.2.23-Windows-x64-Setup.exe"
   },
   "checksums": {
-    "macos-aarch64": "3e28a2645063a91c1efe875b3f8aa59f962950d8d2f09fd550bd9e228c4067d3",
-    "macos-x86_64": "b82c51c2ac43eb399c36bb3e04c0335505745601a29fddbfe0e57b3736e444a5",
-    "windows-x86_64": "4eba93cf80f017c04f4cf66a663a6d501cf0d170428c9e10f2bfff7004428b62"
+    "macos-aarch64": "5cd3974eb51193dbcef52cc98ed87bd8c2ad5c2ae298c77d2b8fd2a2e5ec405e",
+    "macos-x86_64": "48ca791475dd3616ceb4f31af33211fb1745d396195355cf051f4fa1957f1518",
+    "windows-x86_64": "58119b77abf5da241d12e9f8d03d5798b3606986e0fc4fe82bc1f65fcf37eb97"
   },
   "sizes": {
-    "macos-aarch64": 7683915,
-    "macos-x86_64": 8287579,
-    "windows-x86_64": 4688637
+    "macos-aarch64": 7684637,
+    "macos-x86_64": 8288551,
+    "windows-x86_64": 4689242
   }
 }

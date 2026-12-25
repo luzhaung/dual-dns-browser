@@ -503,6 +503,9 @@ func (p *proxyServer) dial(ctx context.Context, host, port string) (net.Conn, bo
 	if err == nil {
 		return conn, false, nil
 	}
+	if ctx.Err() != nil {
+		return nil, false, err
+	}
 	if canFallback {
 		if upConn, upstream, upErr := p.dialViaUpstream(ctx, host, port); upErr == nil {
 			p.markUpstreamHost(host)
@@ -858,9 +861,15 @@ func (p *proxyServer) upstreamSummary() string {
 }
 
 func (p *proxyServer) dialViaUpstream(ctx context.Context, host, port string) (net.Conn, string, error) {
+	if ctx.Err() != nil {
+		return nil, "", ctx.Err()
+	}
 	var lastAddr string
 	var lastErr error
 	for _, upstream := range p.upstreamCandidates() {
+		if ctx.Err() != nil {
+			return nil, lastAddr, ctx.Err()
+		}
 		if p.upstreamBlocked(upstream) {
 			continue
 		}
@@ -871,11 +880,19 @@ func (p *proxyServer) dialViaUpstream(ctx context.Context, host, port string) (n
 			return conn, upstream, nil
 		}
 		lastErr = err
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, upstream, err
+		}
 		var statusErr *upstreamStatusError
 		if errors.As(err, &statusErr) {
 			return nil, upstream, err
 		}
-		p.markUpstream(upstream, false)
+		var dialErr *upstreamDialError
+		if errors.As(err, &dialErr) {
+			p.markUpstream(upstream, false)
+			continue
+		}
+		return nil, upstream, err
 	}
 	if lastErr == nil {
 		lastErr = errors.New("没有找到可用的本机 HTTP 代理")
@@ -883,11 +900,26 @@ func (p *proxyServer) dialViaUpstream(ctx context.Context, host, port string) (n
 	return nil, lastAddr, lastErr
 }
 
+type upstreamDialError struct {
+	err error
+}
+
+func (e *upstreamDialError) Error() string {
+	return e.err.Error()
+}
+
+func (e *upstreamDialError) Unwrap() error {
+	return e.err
+}
+
 func dialHTTPConnect(ctx context.Context, upstream, host, port string) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: 2 * time.Second}
 	conn, err := dialer.DialContext(ctx, "tcp", upstream)
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		return nil, &upstreamDialError{err: err}
 	}
 
 	deadline := time.Now().Add(6 * time.Second)
@@ -1053,7 +1085,10 @@ func (p *proxyServer) handleConnect(w http.ResponseWriter, r *http.Request) {
 			}
 			_ = upstream.SetDeadline(time.Time{})
 
-			if writeErr == nil && n > 0 {
+			isTLSClientHello := len(initial) >= 5 && initial[0] == 0x16 && initial[1] == 0x03 && initial[2] <= 0x04
+			isTLSAlert := isTLSClientHello && n >= 5 && serverFirst[0] == 0x15
+
+			if writeErr == nil && n > 0 && !isTLSAlert {
 				if _, cerr := client.Write(serverFirst[:n]); cerr != nil {
 					_ = client.Close()
 					_ = upstream.Close()
@@ -1061,6 +1096,9 @@ func (p *proxyServer) handleConnect(w http.ResponseWriter, r *http.Request) {
 				}
 			} else {
 				triggerErr := writeErr
+				if triggerErr == nil && isTLSAlert {
+					triggerErr = errors.New("收到 TLS Alert")
+				}
 				if triggerErr == nil {
 					triggerErr = firstReadErr
 				}

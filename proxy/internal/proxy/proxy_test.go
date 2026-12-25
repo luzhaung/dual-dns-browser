@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bufio"
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -166,5 +167,26 @@ func TestHandleConnectTLSFallbackOnDirectReset(t *testing.T) {
 	}
 	if directHits.Load() != 1 || upstreamHits.Load() != 2 {
 		t.Fatalf("expected direct=1 upstream=2 after second request, got direct=%d upstream=%d", directHits.Load(), upstreamHits.Load())
+	}
+}
+
+func TestCanceledContextDoesNotBlockUpstream(t *testing.T) {
+	ps := &proxyServer{
+		dns:           "8.8.8.8",
+		color:         "#F05A4F",
+		env:           "external",
+		upstreamMode:  "fallback",
+		upstream:      "127.0.0.1:7890",
+		badUpstreams:  make(map[string]time.Time),
+		upstreamHosts: make(map[string]time.Time),
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _, err := ps.dialViaUpstream(ctx, "www.google.com", "443")
+	if err == nil {
+		t.Fatal("expected error for canceled context")
+	}
+	if ps.upstreamBlocked("127.0.0.1:7890") {
+		t.Fatal("canceled context must NOT mark upstream proxy as blocked")
 	}
 }

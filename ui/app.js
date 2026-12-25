@@ -18,6 +18,8 @@ const browserSelect = document.getElementById("browserSelect");
 const browserPath = document.getElementById("browserPath");
 const customPathRow = document.getElementById("customPathRow");
 const pickBrowser = document.getElementById("pickBrowser");
+const removeCustomBrowserBtn = document.getElementById("removeCustomBrowserBtn");
+const customBrowserList = document.getElementById("customBrowserList");
 const browserNote = document.getElementById("browserNote");
 const internalColor = document.getElementById("internalColor");
 const externalColor = document.getElementById("externalColor");
@@ -51,6 +53,7 @@ const updateClose = document.getElementById("updateClose");
 const updateDialog = updateModal.querySelector(".update-dialog");
 const updateCurrentVersion = document.getElementById("updateCurrentVersion");
 const updateSourceSelect = document.getElementById("updateSource");
+const updateAutoToggle = document.getElementById("updateAutoToggle");
 const updateCheck = document.getElementById("updateCheck");
 const updateCheckLabel = document.getElementById("updateCheckLabel");
 const updateStatus = document.getElementById("updateStatus");
@@ -171,20 +174,29 @@ const AUTO = "__auto__";
 const CUSTOM = "__custom__";
 const LAN_PORT_FALLBACK = 18190;
 const LAN_NOTES_KEY = ["dualdns", "lan", "peer", "notes", "v1"].join(".");
+const CUSTOM_BROWSERS_KEY = "dualdns.customBrowsers.v1";
+const AUTO_UPDATE_KEY = "dualdns.autoUpdate";
+const AUTO_UPDATE_INTERVAL_MS = 30 * 60 * 1000;
 
 let savedSettings = { ...DEFAULTS };
 let browserOptions = [];
+let detectedBrowserPaths = new Set();
+let customBrowsers = readCustomBrowsers();
 let dirty = false;
 let busy = false;
 let statusTimer = null;
+let autoUpdateTimer = null;
 let helpReturnFocus = null;
 let updateReturnFocus = null;
 let updateInfo = null;
 let updateBusy = false;
 let updateInstallBusy = false;
+let updateBgDownloading = false;
+let stagedUpdate = null;
 let updateInstallLink = null;
 let updateSource = readStorage("dualdns.updateSource", "auto");
-let currentVersion = "1.2.19";
+let autoUpdateEnabled = readStorage(AUTO_UPDATE_KEY, "1") !== "0";
+let currentVersion = "1.2.20";
 let currentPlatformLabel = "";
 let dismissedUpdate = readStorage("dualdns.dismissedUpdate", "");
 let pendingUpdateInfo = null;
@@ -240,6 +252,59 @@ function writeStorage(key, value) {
   } catch {
     // Storage can be unavailable in some WebView modes; the app still works.
   }
+}
+
+function readCustomBrowsers() {
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_BROWSERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item) => item && typeof item.path === "string" && item.path.trim())
+      .map((item) => ({
+        name: String(item.name || "自定义浏览器").trim() || "自定义浏览器",
+        path: item.path.trim(),
+        kind: item.kind === "firefox" ? "firefox" : "chromium",
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function saveCustomBrowsers() {
+  writeStorage(CUSTOM_BROWSERS_KEY, JSON.stringify(customBrowsers));
+}
+
+function addCustomBrowser(option) {
+  if (!option?.path || detectedBrowserPaths.has(option.path)) return;
+  const idx = customBrowsers.findIndex((item) => item.path === option.path);
+  const entry = {
+    name: option.name || "自定义浏览器",
+    path: option.path,
+    kind: option.kind === "firefox" ? "firefox" : "chromium",
+  };
+  if (idx >= 0) customBrowsers[idx] = entry;
+  else customBrowsers.push(entry);
+  saveCustomBrowsers();
+}
+
+function removeCustomBrowser(path) {
+  if (!path) return;
+  customBrowsers = customBrowsers.filter((item) => item.path !== path);
+  saveCustomBrowsers();
+  browserOptions = browserOptions.filter(
+    (item) => item.path !== path || detectedBrowserPaths.has(item.path),
+  );
+  const wasSelected = browserSelect.value === path || browserPath.value.trim() === path;
+  renderBrowserOptions();
+  if (wasSelected) {
+    browserSelect.value = AUTO;
+    browserPath.value = "";
+  }
+  syncBrowserUi();
+  syncDirty();
+  showToast("已删除自定义浏览器");
 }
 
 const themeMedia = window.matchMedia?.("(prefers-color-scheme: dark)");
@@ -750,9 +815,17 @@ async function initPendingUpdateCheck() {
 }
 
 function showUpdateBanner(result) {
-  if (dismissedUpdate === result.latest_version) return;
-  updateBannerTitle.textContent = `发现新版本 v${result.latest_version}`;
-  updateBannerText.textContent = `当前 v${result.current_version} · ${result.source_label}`;
+  const isStaged = stagedUpdate && stagedUpdate.version === result.latest_version;
+  if (!isStaged && dismissedUpdate === result.latest_version) return;
+  if (isStaged) {
+    updateBannerTitle.textContent = `新版本 v${result.latest_version} 已下载就绪`;
+    updateBannerText.textContent = "已校验完成，重启后即可更新（不会自动重启）";
+    updateBannerOpen.textContent = "重启并更新";
+  } else {
+    updateBannerTitle.textContent = `发现新版本 v${result.latest_version}`;
+    updateBannerText.textContent = `当前 v${result.current_version} · ${result.source_label}`;
+    updateBannerOpen.textContent = "查看更新";
+  }
   updateBanner.hidden = false;
 }
 
@@ -802,13 +875,18 @@ function renderUpdateResult(result) {
   resetUpdateProgress();
 
   if (currentDownload) {
+    const isStaged = stagedUpdate && stagedUpdate.version === result.latest_version;
     updateInstallPlatform.textContent = `当前设备 · ${currentDownload.label}`;
-    updateInstallHint.textContent = currentDownload.installable
-      ? "应用内下载 · 自动校验 · 安装后重启"
-      : "当前更新源未提供安装包校验值，请打开发布页下载";
-    updateInstallLabel.textContent = currentDownload.installable
-      ? `立即更新到 v${result.latest_version}`
-      : "打开发布页下载";
+    updateInstallHint.textContent = isStaged
+      ? "新版本已在后台下载并校验完成，点击后退出并重启更新"
+      : currentDownload.installable
+        ? "应用内下载 · 自动校验 · 安装后重启"
+        : "当前更新源未提供安装包校验值，请打开发布页下载";
+    updateInstallLabel.textContent = isStaged
+      ? `立即重启并更新到 v${result.latest_version}`
+      : currentDownload.installable
+        ? `立即更新到 v${result.latest_version}`
+        : "打开发布页下载";
     updateInstallButton.disabled = false;
   }
 
@@ -884,6 +962,34 @@ function handleUpdateProgress(payload) {
   }
 }
 
+async function stageUpdateInBackground(result) {
+  if (!invoke || !autoUpdateEnabled || updateInstallBusy || updateBgDownloading) return;
+  if (!result?.update_available) return;
+  const currentDownload = (result.downloads || []).find((item) => item.current && item.installable);
+  if (!currentDownload) return;
+  if (stagedUpdate && stagedUpdate.version === result.latest_version) {
+    showUpdateBanner(result);
+    return;
+  }
+  updateBgDownloading = true;
+  try {
+    const downloaded = await invoke("download_update_background", {
+      url: currentDownload.url,
+      sha256: currentDownload.sha256,
+      version: result.latest_version,
+    });
+    if (downloaded?.path) {
+      stagedUpdate = downloaded;
+      renderUpdateResult(result);
+      showToast(`新版本 v${result.latest_version} 已下载完成，重启后即可更新`, "success");
+    }
+  } catch (error) {
+    console.warn("后台自动下载更新失败", error);
+  } finally {
+    updateBgDownloading = false;
+  }
+}
+
 async function installUpdate() {
   if (updateInstallBusy || !updateInfo || !updateInstallLink) return;
   if (!updateInstallLink.installable) {
@@ -895,24 +1001,41 @@ async function installUpdate() {
     return;
   }
 
+  const useStaged = stagedUpdate && stagedUpdate.version === updateInfo.latest_version;
   updateInstallBusy = true;
   updateInstallButton.disabled = true;
-  updateInstallLabel.textContent = "正在下载更新…";
+  updateInstallLabel.textContent = useStaged ? "正在验证并重启更新…" : "正在下载更新…";
   updateCheck.disabled = true;
   updateSourceSelect.disabled = true;
-  setUpdateProgress(0, "正在连接更新源…", true);
-  setUpdateStatus("", `正在下载 v${updateInfo.latest_version}，请保持网络连接…`);
+  setUpdateProgress(
+    useStaged ? 100 : 0,
+    useStaged ? "正在校验已下载的安装包…" : "正在连接更新源…",
+    !useStaged,
+  );
+  setUpdateStatus(
+    "",
+    useStaged
+      ? `正在准备重启并更新到 v${updateInfo.latest_version}…`
+      : `正在下载 v${updateInfo.latest_version}，请保持网络连接…`,
+  );
 
   try {
-    const result = await invoke("download_and_install", {
-      url: updateInstallLink.url,
-      sha256: updateInstallLink.sha256,
-      version: updateInfo.latest_version,
-    });
+    const result = useStaged
+      ? await invoke("install_downloaded_update", {
+          path: stagedUpdate.path,
+          sha256: stagedUpdate.sha256,
+          version: stagedUpdate.version,
+        })
+      : await invoke("download_and_install", {
+          url: updateInstallLink.url,
+          sha256: updateInstallLink.sha256,
+          version: updateInfo.latest_version,
+        });
     setUpdateProgress(100, "校验完成，正在安装…");
     updateInstallLabel.textContent = "更新已准备完成";
     setUpdateStatus("success", result.message);
   } catch (error) {
+    if (useStaged) stagedUpdate = null;
     updateInstallButton.disabled = false;
     updateInstallLabel.textContent = "重试更新";
     setUpdateProgress(0, "下载未完成");
@@ -959,12 +1082,18 @@ async function checkForUpdates({ startup = false } = {}) {
     currentVersion = result.current_version;
     renderUpdateResult(result);
     if (!startup) {
+      const isStaged = stagedUpdate && stagedUpdate.version === result.latest_version;
       setUpdateStatus(
         result.update_available ? "" : "success",
-        result.update_available
-          ? `发现新版本 v${result.latest_version}，可下载安装。`
-          : `已是最新版本（v${result.latest_version}）。`,
+        isStaged
+          ? `新版本 v${result.latest_version} 已下载完成，点击“立即重启并更新”即可生效。`
+          : result.update_available
+            ? `发现新版本 v${result.latest_version}，可下载安装。`
+            : `已是最新版本（v${result.latest_version}）。`,
       );
+    }
+    if (result.update_available && autoUpdateEnabled) {
+      stageUpdateInBackground(result);
     }
   } catch (error) {
     if (!startup) {
@@ -996,6 +1125,17 @@ async function loadAppVersion() {
   }
 }
 
+function scheduleAutoUpdateChecks() {
+  if (autoUpdateTimer) {
+    window.clearInterval(autoUpdateTimer);
+    autoUpdateTimer = null;
+  }
+  if (!autoUpdateEnabled || !invoke) return;
+  autoUpdateTimer = window.setInterval(() => {
+    checkForUpdates({ startup: true });
+  }, AUTO_UPDATE_INTERVAL_MS);
+}
+
 async function initUpdates() {
   if (!invoke) return;
   const listen = window.__TAURI__?.event?.listen;
@@ -1005,9 +1145,13 @@ async function initUpdates() {
     });
   }
   updateSourceSelect.value = updateSource;
+  if (updateAutoToggle) updateAutoToggle.checked = autoUpdateEnabled;
   await loadAppVersion();
   await initPendingUpdateCheck();
-  window.setTimeout(() => checkForUpdates({ startup: true }), 900);
+  scheduleAutoUpdateChecks();
+  if (autoUpdateEnabled) {
+    window.setTimeout(() => checkForUpdates({ startup: true }), 900);
+  }
 }
 
 function friendlyError(error) {
@@ -1042,9 +1186,51 @@ function renderBrowserOptions() {
   if (previous) browserSelect.value = previous;
 }
 
+function renderCustomBrowserChips() {
+  if (!customBrowserList) return;
+  customBrowserList.textContent = "";
+  if (customBrowsers.length === 0) {
+    customBrowserList.hidden = true;
+    return;
+  }
+  customBrowserList.hidden = false;
+  const selected = browserSelect.value;
+  customBrowsers.forEach((item) => {
+    const chip = document.createElement("span");
+    chip.className = `custom-browser-chip${selected === item.path ? " active" : ""}`;
+    chip.title = item.path;
+    const nameBtn = document.createElement("button");
+    nameBtn.type = "button";
+    nameBtn.className = "custom-browser-chip-name";
+    nameBtn.textContent = item.name;
+    nameBtn.addEventListener("click", () => {
+      browserSelect.value = item.path;
+      browserPath.value = item.path;
+      syncBrowserUi();
+      syncDirty();
+    });
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "custom-browser-chip-del";
+    delBtn.textContent = "×";
+    delBtn.title = `删除自定义浏览器 ${item.name}`;
+    delBtn.setAttribute("aria-label", `删除自定义浏览器 ${item.name}`);
+    delBtn.addEventListener("click", () => removeCustomBrowser(item.path));
+    chip.appendChild(nameBtn);
+    chip.appendChild(delBtn);
+    customBrowserList.appendChild(chip);
+  });
+}
+
 function syncBrowserUi() {
   const value = browserSelect.value;
   customPathRow.hidden = value !== CUSTOM;
+  const isCustomOption =
+    value !== AUTO && value !== CUSTOM && !detectedBrowserPaths.has(value);
+  if (removeCustomBrowserBtn) {
+    removeCustomBrowserBtn.hidden = !isCustomOption;
+  }
+  renderCustomBrowserChips();
   const isFirefox =
     browserOptions.find((option) => option.path === value)?.kind === "firefox";
   browserNote.textContent = isFirefox
@@ -1204,7 +1390,11 @@ async function loadSettings() {
       invoke("get_settings"),
       invoke("list_browsers"),
     ]);
-    browserOptions = options || [];
+    const detected = options || [];
+    detectedBrowserPaths = new Set(detected.map((item) => item.path));
+    customBrowsers = customBrowsers.filter((item) => !detectedBrowserPaths.has(item.path));
+    saveCustomBrowsers();
+    browserOptions = [...detected, ...customBrowsers];
     renderBrowserOptions();
     savedSettings = { ...DEFAULTS, ...settings };
     applySettingsToUi(savedSettings);
@@ -1237,6 +1427,7 @@ function lanPeerMatches(peer, query) {
     peer?.ip,
     peer?.platform,
     lanPlatformLabel(peer?.platform),
+    peer?.version,
   ].some((value) => String(value || "").toLowerCase().includes(term));
 }
 
@@ -1374,6 +1565,7 @@ function renderLanPeers(peers) {
       peer.ip,
       peer.port,
       peer.platform,
+      peer.version,
       peer.manual ? 1 : 0,
       peer.hasHistory ? 1 : 0,
       lanPeerNote(peer.id),
@@ -1448,8 +1640,15 @@ function renderLanPeers(peers) {
     if (note) detail.push(peer.name || "未命名电脑");
     detail.push(`${peer.ip || "IP 未知"}:${peer.port || LAN_PORT_FALLBACK}`);
     if (peer.platform) detail.push(lanPlatformLabel(peer.platform));
+    if (peer.version) {
+      const ver = String(peer.version).trim();
+      detail.push(ver.startsWith("v") || ver.startsWith("V") ? ver : `v${ver}`);
+    }
     if (peer.manual) detail.push("手动添加");
-    main.appendChild(lanElement("span", "lan-peer-detail", detail.join(" · ")));
+    const detailText = detail.join(" · ");
+    const detailEl = lanElement("span", "lan-peer-detail", detailText);
+    detailEl.title = detailText;
+    main.appendChild(detailEl);
 
     const status = lanElement(
       "span",
@@ -2771,6 +2970,7 @@ pickBrowser.addEventListener("click", async () => {
   try {
     const option = await invoke("pick_browser");
     if (!option) return;
+    addCustomBrowser(option);
     if (!browserOptions.some((item) => item.path === option.path)) {
       browserOptions.push(option);
       renderBrowserOptions();
@@ -2783,6 +2983,12 @@ pickBrowser.addEventListener("click", async () => {
     showToast(friendlyError(error), "error");
   }
 });
+
+if (removeCustomBrowserBtn) {
+  removeCustomBrowserBtn.addEventListener("click", () => {
+    removeCustomBrowser(browserSelect.value);
+  });
+}
 
 saveBtn.addEventListener("click", () => saveSettings());
 resetBtn.addEventListener("click", () => {
@@ -2944,7 +3150,24 @@ helpModal.addEventListener("keydown", (event) => {
 });
 
 updateBtn.addEventListener("click", openUpdates);
-updateBannerOpen.addEventListener("click", openUpdates);
+updateBannerOpen.addEventListener("click", () => {
+  if (stagedUpdate && updateInfo && stagedUpdate.version === updateInfo.latest_version) {
+    openUpdates();
+    installUpdate();
+  } else {
+    openUpdates();
+  }
+});
+if (updateAutoToggle) {
+  updateAutoToggle.addEventListener("change", () => {
+    autoUpdateEnabled = updateAutoToggle.checked;
+    writeStorage(AUTO_UPDATE_KEY, autoUpdateEnabled ? "1" : "0");
+    scheduleAutoUpdateChecks();
+    if (autoUpdateEnabled && updateInfo?.update_available) {
+      stageUpdateInBackground(updateInfo);
+    }
+  });
+}
 updateBannerClose.addEventListener("click", () => {
   if (updateInfo?.latest_version) {
     dismissedUpdate = updateInfo.latest_version;
@@ -3044,4 +3267,5 @@ statusTimer = window.setInterval(refreshStatus, 2500);
 window.addEventListener("beforeunload", () => {
   window.clearInterval(statusTimer);
   if (lanPollTimer) window.clearInterval(lanPollTimer);
+  if (autoUpdateTimer) window.clearInterval(autoUpdateTimer);
 });

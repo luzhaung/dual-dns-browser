@@ -286,14 +286,14 @@ mod macos {
 
 #[cfg(target_os = "windows")]
 mod windows {
-    use std::collections::HashSet;
     use std::ffi::c_void;
-    use std::ptr::{null, null_mut};
+    use std::path::Path;
+    use std::ptr::null_mut;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use windows_sys::core::{BOOL, GUID, HRESULT, PCWSTR};
+    use windows_sys::core::BOOL;
     use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WAIT_TIMEOUT};
     use windows_sys::Win32::Graphics::Gdi::{
         CreateBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject,
@@ -302,62 +302,18 @@ mod windows {
         DEFAULT_PITCH, DIB_RGB_COLORS, DT_CENTER, DT_NOCLIP, DT_SINGLELINE, DT_VCENTER,
         FF_DONTCARE, FW_BOLD, HBITMAP, HFONT, OUT_TT_PRECIS, TRANSPARENT,
     };
-    use windows_sys::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
-        COINIT_APARTMENTTHREADED,
-    };
     use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject};
+    use windows_sys::Win32::UI::Shell::ExtractIconExW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateIconIndirect, DestroyIcon, EnumWindows, GetWindow, GetWindowThreadProcessId,
-        IsWindowVisible, GW_OWNER, HICON, ICONINFO,
+        CreateIconIndirect, DestroyIcon, DrawIconEx, EnumWindows, GetWindow,
+        GetWindowThreadProcessId, IsWindowVisible, SendMessageTimeoutW, DI_NORMAL, GW_OWNER,
+        HICON, ICONINFO, ICON_BIG, ICON_SMALL, SMTO_ABORTIFHUNG, WM_GETICON, WM_SETICON,
     };
 
     const SYNCHRONIZE: u32 = 0x0010_0000;
 
-    // CLSID_TaskbarList: {56FDF344-FD6D-11d0-958A-006097C9A090}
-    const CLSID_TASKBAR_LIST: GUID = GUID::from_u128(0x56fdf344_fd6d_11d0_958a_006097c9a090);
-    // IID_ITaskbarList3: {EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF}
-    const IID_ITASKBAR_LIST3: GUID = GUID::from_u128(0xea1afb91_9e28_4b86_90e9_9e9f8a5eefaf);
-
     static INTERNAL_GEN: AtomicU64 = AtomicU64::new(0);
     static EXTERNAL_GEN: AtomicU64 = AtomicU64::new(0);
-
-    #[repr(C)]
-    struct ITaskbarList3Vtbl {
-        // IUnknown
-        query_interface: *const c_void,
-        add_ref: *const c_void,
-        release: unsafe extern "system" fn(this: *mut ITaskbarList3) -> u32,
-        // ITaskbarList
-        hr_init: unsafe extern "system" fn(this: *mut ITaskbarList3) -> HRESULT,
-        add_tab: *const c_void,
-        delete_tab: *const c_void,
-        activate_tab: *const c_void,
-        set_active_alt: *const c_void,
-        // ITaskbarList2
-        mark_fullscreen_window: *const c_void,
-        // ITaskbarList3
-        set_progress_value: *const c_void,
-        set_progress_state: *const c_void,
-        register_tab: *const c_void,
-        unregister_tab: *const c_void,
-        set_tab_order: *const c_void,
-        set_tab_active: *const c_void,
-        thumb_bar_add_buttons: *const c_void,
-        thumb_bar_update_buttons: *const c_void,
-        thumb_bar_set_image_list: *const c_void,
-        set_overlay_icon: unsafe extern "system" fn(
-            this: *mut ITaskbarList3,
-            hwnd: HWND,
-            hicon: HICON,
-            psz_description: PCWSTR,
-        ) -> HRESULT,
-    }
-
-    #[repr(C)]
-    struct ITaskbarList3 {
-        lp_vtbl: *const ITaskbarList3Vtbl,
-    }
 
     fn gen_slot(env_key: &str) -> &'static AtomicU64 {
         if env_key == "internal" {
@@ -393,7 +349,6 @@ mod windows {
         }
     }
 
-    // Signed distance to a rounded rectangle centered at (cx, cy) with half-extents (hx, hy) and corner radius r.
     fn sdf_rounded_rect(x: f32, y: f32, cx: f32, cy: f32, hx: f32, hy: f32, radius: f32) -> f32 {
         let qx = (x - cx).abs() - (hx - radius);
         let qy = (y - cy).abs() - (hy - radius);
@@ -423,18 +378,88 @@ mod windows {
         dst[3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
     }
 
-    // Render crisp white-on-black text using Win32 GDI so we can use its luminance as a clean alpha mask.
-    unsafe fn render_text_mask(size: usize, badge_text: &str, is_wide: bool) -> Vec<u8> {
-        let mut mask = vec![0u8; size * size];
+    // Extract the browser executable's primary icon as an RGBA canvas (size x size).
+    unsafe fn render_browser_base_rgba(browser_exec: &Path, size: usize) -> Vec<[u8; 4]> {
+        let mut canvas = vec![[0u8; 4]; size * size];
+        let wide_path = to_wide(&browser_exec.to_string_lossy());
+        let mut hicon: HICON = null_mut();
+        let extracted = ExtractIconExW(wide_path.as_ptr(), 0, &mut hicon, null_mut(), 1);
+        if extracted == 0 || hicon.is_null() {
+            return canvas;
+        }
+
+        let hdc = CreateCompatibleDC(null_mut());
+        if hdc.is_null() {
+            DestroyIcon(hicon);
+            return canvas;
+        }
+        let mut bmi: BITMAPINFO = std::mem::zeroed();
+        bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bmi.bmiHeader.biWidth = size as i32;
+        bmi.bmiHeader.biHeight = -(size as i32);
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+
+        let mut bits: *mut c_void = null_mut();
+        let hbm: HBITMAP = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        if !hbm.is_null() && !bits.is_null() {
+            let old_bm = SelectObject(hdc, hbm as *mut c_void);
+            let _ = DrawIconEx(
+                hdc,
+                0,
+                0,
+                hicon,
+                size as i32,
+                size as i32,
+                0,
+                null_mut(),
+                DI_NORMAL,
+            );
+            let raw = std::slice::from_raw_parts(bits as *const u8, size * size * 4);
+            let mut has_alpha = false;
+            for i in 0..(size * size) {
+                if raw[i * 4 + 3] != 0 {
+                    has_alpha = true;
+                    break;
+                }
+            }
+            for i in 0..(size * size) {
+                let b = raw[i * 4];
+                let g = raw[i * 4 + 1];
+                let r = raw[i * 4 + 2];
+                let a = if has_alpha {
+                    raw[i * 4 + 3]
+                } else if r != 0 || g != 0 || b != 0 {
+                    255
+                } else {
+                    0
+                };
+                canvas[i] = [r, g, b, a];
+            }
+            SelectObject(hdc, old_bm);
+            DeleteObject(hbm as *mut c_void);
+        }
+        DeleteDC(hdc);
+        DestroyIcon(hicon);
+        canvas
+    }
+
+    unsafe fn render_text_mask(
+        width: usize,
+        height: usize,
+        badge_text: &str,
+        font_px: i32,
+    ) -> Vec<u8> {
+        let mut mask = vec![0u8; width * height];
         let hdc = CreateCompatibleDC(null_mut());
         if hdc.is_null() {
             return mask;
         }
-
         let mut bmi: BITMAPINFO = std::mem::zeroed();
         bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-        bmi.bmiHeader.biWidth = size as i32;
-        bmi.bmiHeader.biHeight = -(size as i32); // top-down
+        bmi.bmiHeader.biWidth = width as i32;
+        bmi.bmiHeader.biHeight = -(height as i32);
         bmi.bmiHeader.biPlanes = 1;
         bmi.bmiHeader.biBitCount = 32;
         bmi.bmiHeader.biCompression = BI_RGB;
@@ -445,16 +470,10 @@ mod windows {
             DeleteDC(hdc);
             return mask;
         }
-
         let old_bm = SelectObject(hdc, hbm as *mut c_void);
-        let font_height = if is_wide {
-            -((size as f32 * 0.44).round() as i32)
-        } else {
-            -((size as f32 * 0.60).round() as i32)
-        };
         let face = to_wide("Microsoft YaHei UI");
         let hfont: HFONT = CreateFontW(
-            font_height,
+            -font_px,
             0,
             0,
             0,
@@ -475,7 +494,6 @@ mod windows {
             null_mut()
         };
 
-        // Zero-initialized DIB is already black; draw white text centered.
         SetBkColor(hdc, 0x0000_0000);
         SetBkMode(hdc, TRANSPARENT as i32);
         SetTextColor(hdc, 0x00FF_FFFF);
@@ -484,8 +502,8 @@ mod windows {
         let mut rect = RECT {
             left: 0,
             top: 0,
-            right: size as i32,
-            bottom: size as i32,
+            right: width as i32,
+            bottom: height as i32,
         };
         DrawTextW(
             hdc,
@@ -495,8 +513,8 @@ mod windows {
             DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP,
         );
 
-        let raw = std::slice::from_raw_parts(bits as *const u8, size * size * 4);
-        for i in 0..(size * size) {
+        let raw = std::slice::from_raw_parts(bits as *const u8, width * height * 4);
+        for i in 0..(width * height) {
             let b = raw[i * 4];
             let g = raw[i * 4 + 1];
             let r = raw[i * 4 + 2];
@@ -515,59 +533,15 @@ mod windows {
         mask
     }
 
-    unsafe fn create_badge_hicon(color_hex: &str, badge_text: &str) -> Option<HICON> {
-        // Supersample 64x64 -> 32x32 for crisp anti-aliased edges on HiDPI Windows taskbars.
-        const HI: usize = 64;
-        const LO: usize = 32;
-
-        let (fill_r, fill_g, fill_b) = parse_hex_rgb(color_hex);
-        let (txt_r, txt_g, txt_b) = text_rgb_for(fill_r, fill_g, fill_b);
-        let is_wide = badge_text.chars().count() >= 2;
-
-        let cx = HI as f32 / 2.0;
-        let cy = HI as f32 / 2.0;
-        let outer_hx = if is_wide { 30.5 } else { 29.5 };
-        let outer_hy = if is_wide { 24.5 } else { 29.5 };
-        let outer_r = outer_hy;
-        let border = 4.5;
-        let inner_hx = outer_hx - border;
-        let inner_hy = outer_hy - border;
-        let inner_r = inner_hy;
-
-        let text_mask = render_text_mask(HI, badge_text, is_wide);
-        let mut hi_rgba = vec![[0u8; 4]; HI * HI];
-
-        for y in 0..HI {
-            for x in 0..HI {
-                let px = x as f32 + 0.5;
-                let py = y as f32 + 0.5;
-                let d_outer = sdf_rounded_rect(px, py, cx, cy, outer_hx, outer_hy, outer_r);
-                let a_outer = (0.5 - d_outer).clamp(0.0, 1.0);
-                let pixel = &mut hi_rgba[y * HI + x];
-                if a_outer > 0.0 {
-                    blend_over(pixel, 255, 255, 255, a_outer);
-                }
-                let d_inner = sdf_rounded_rect(px, py, cx, cy, inner_hx, inner_hy, inner_r);
-                let a_inner = (0.5 - d_inner).clamp(0.0, 1.0);
-                if a_inner > 0.0 {
-                    blend_over(pixel, fill_r, fill_g, fill_b, a_inner);
-                }
-                let ta = text_mask[y * HI + x] as f32 / 255.0;
-                if ta > 0.0 && a_inner > 0.0 {
-                    blend_over(pixel, txt_r, txt_g, txt_b, ta * a_inner);
-                }
-            }
-        }
-
-        // Downsample 2x2 box filter into a 32x32 BGRA DIB.
+    unsafe fn hicon_from_rgba(rgba: &[[u8; 4]], src_size: usize, dst_size: usize) -> Option<HICON> {
         let hdc = CreateCompatibleDC(null_mut());
         if hdc.is_null() {
             return None;
         }
         let mut bmi: BITMAPINFO = std::mem::zeroed();
         bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-        bmi.bmiHeader.biWidth = LO as i32;
-        bmi.bmiHeader.biHeight = -(LO as i32);
+        bmi.bmiHeader.biWidth = dst_size as i32;
+        bmi.bmiHeader.biHeight = -(dst_size as i32);
         bmi.bmiHeader.biPlanes = 1;
         bmi.bmiHeader.biBitCount = 32;
         bmi.bmiHeader.biCompression = BI_RGB;
@@ -579,36 +553,51 @@ mod windows {
             return None;
         }
 
-        let dst = std::slice::from_raw_parts_mut(bits as *mut u8, LO * LO * 4);
-        for y in 0..LO {
-            for x in 0..LO {
+        let dst = std::slice::from_raw_parts_mut(bits as *mut u8, dst_size * dst_size * 4);
+        let scale = src_size as f32 / dst_size as f32;
+        for y in 0..dst_size {
+            let y0 = (y as f32 * scale).floor() as usize;
+            let y1 = (((y + 1) as f32 * scale).ceil() as usize).min(src_size);
+            for x in 0..dst_size {
+                let x0 = (x as f32 * scale).floor() as usize;
+                let x1 = (((x + 1) as f32 * scale).ceil() as usize).min(src_size);
                 let mut sum_r = 0.0f32;
                 let mut sum_g = 0.0f32;
                 let mut sum_b = 0.0f32;
                 let mut sum_a = 0.0f32;
-                for dy in 0..2 {
-                    for dx in 0..2 {
-                        let p = hi_rgba[(y * 2 + dy) * HI + (x * 2 + dx)];
+                let mut count = 0.0f32;
+                for sy in y0..y1.max(y0 + 1) {
+                    for sx in x0..x1.max(x0 + 1) {
+                        let p = rgba[sy.min(src_size - 1) * src_size + sx.min(src_size - 1)];
                         let a = p[3] as f32 / 255.0;
                         sum_r += p[0] as f32 * a;
                         sum_g += p[1] as f32 * a;
                         sum_b += p[2] as f32 * a;
                         sum_a += a;
+                        count += 1.0;
                     }
                 }
-                let avg_a = (sum_a / 4.0).clamp(0.0, 1.0);
-                let idx = (y * LO + x) * 4;
+                let avg_a = (sum_a / count).clamp(0.0, 1.0);
+                let idx = (y * dst_size + x) * 4;
                 if avg_a > 0.0 {
-                    // Premultiplied BGRA for 32-bit alpha HICON
-                    dst[idx] = (sum_b / 4.0).round().clamp(0.0, 255.0) as u8;
-                    dst[idx + 1] = (sum_g / 4.0).round().clamp(0.0, 255.0) as u8;
-                    dst[idx + 2] = (sum_r / 4.0).round().clamp(0.0, 255.0) as u8;
+                    dst[idx] = (sum_b / count).round().clamp(0.0, 255.0) as u8;
+                    dst[idx + 1] = (sum_g / count).round().clamp(0.0, 255.0) as u8;
+                    dst[idx + 2] = (sum_r / count).round().clamp(0.0, 255.0) as u8;
                     dst[idx + 3] = (avg_a * 255.0).round().clamp(0.0, 255.0) as u8;
                 }
             }
         }
 
-        let mask_bm = CreateBitmap(LO as i32, LO as i32, 1, 1, null());
+        // Properly zero-initialized 1-bit AND mask (all 0s => alpha channel controls transparency).
+        let stride = ((dst_size + 15) / 16) * 2;
+        let zero_mask = vec![0u8; stride * dst_size];
+        let mask_bm = CreateBitmap(
+            dst_size as i32,
+            dst_size as i32,
+            1,
+            1,
+            zero_mask.as_ptr() as *const c_void,
+        );
         let icon_info = ICONINFO {
             fIcon: 1,
             xHotspot: 0,
@@ -629,6 +618,70 @@ mod windows {
         } else {
             Some(hicon)
         }
+    }
+
+    unsafe fn create_composite_hicons(
+        browser_exec: &Path,
+        color_hex: &str,
+        badge_text: &str,
+    ) -> Option<(HICON, HICON)> {
+        const HI: usize = 96;
+        let mut canvas = render_browser_base_rgba(browser_exec, HI);
+
+        let (fill_r, fill_g, fill_b) = parse_hex_rgb(color_hex);
+        let (txt_r, txt_g, txt_b) = text_rgb_for(fill_r, fill_g, fill_b);
+        let is_wide = badge_text.chars().count() >= 2;
+
+        // Bottom-right badge matching macOS Claude-Magpie aesthetic.
+        let badge_h: f32 = 52.0;
+        let badge_w: f32 = if is_wide { 68.0 } else { 52.0 };
+        let margin: f32 = 2.0;
+        let cx = HI as f32 - badge_w / 2.0 - margin;
+        let cy = HI as f32 - badge_h / 2.0 - margin;
+        let outer_hx = badge_w / 2.0;
+        let outer_hy = badge_h / 2.0;
+        let outer_r = outer_hy;
+        let border = 4.5;
+        let inner_hx = outer_hx - border;
+        let inner_hy = outer_hy - border;
+        let inner_r = inner_hy;
+
+        let mask_w = badge_w.ceil() as usize;
+        let mask_h = badge_h.ceil() as usize;
+        let font_px = if is_wide { 24 } else { 32 };
+        let text_mask = render_text_mask(mask_w, mask_h, badge_text, font_px);
+        let mask_origin_x = (cx - mask_w as f32 / 2.0).round() as i32;
+        let mask_origin_y = (cy - mask_h as f32 / 2.0).round() as i32;
+
+        for y in 0..HI {
+            for x in 0..HI {
+                let px = x as f32 + 0.5;
+                let py = y as f32 + 0.5;
+                let d_outer = sdf_rounded_rect(px, py, cx, cy, outer_hx, outer_hy, outer_r);
+                let a_outer = (0.5 - d_outer).clamp(0.0, 1.0);
+                let pixel = &mut canvas[y * HI + x];
+                if a_outer > 0.0 {
+                    blend_over(pixel, 255, 255, 255, a_outer);
+                }
+                let d_inner = sdf_rounded_rect(px, py, cx, cy, inner_hx, inner_hy, inner_r);
+                let a_inner = (0.5 - d_inner).clamp(0.0, 1.0);
+                if a_inner > 0.0 {
+                    blend_over(pixel, fill_r, fill_g, fill_b, a_inner);
+                    let mx = x as i32 - mask_origin_x;
+                    let my = y as i32 - mask_origin_y;
+                    if mx >= 0 && mx < mask_w as i32 && my >= 0 && my < mask_h as i32 {
+                        let ta = text_mask[my as usize * mask_w + mx as usize] as f32 / 255.0;
+                        if ta > 0.0 {
+                            blend_over(pixel, txt_r, txt_g, txt_b, ta * a_inner);
+                        }
+                    }
+                }
+            }
+        }
+
+        let big = hicon_from_rgba(&canvas, HI, 48)?;
+        let small = hicon_from_rgba(&canvas, HI, 16).unwrap_or(big);
+        Some((big, small))
     }
 
     struct EnumTarget {
@@ -671,94 +724,115 @@ mod windows {
         alive
     }
 
-    pub fn apply_window_badge(
+    unsafe fn apply_icon_to_hwnd(hwnd: HWND, big: HICON, small: HICON) {
+        let mut current_big: usize = 0;
+        let _ = SendMessageTimeoutW(
+            hwnd,
+            WM_GETICON,
+            ICON_BIG as usize,
+            0,
+            SMTO_ABORTIFHUNG,
+            600,
+            &mut current_big,
+        );
+        if current_big != big as usize {
+            let mut result: usize = 0;
+            let _ = SendMessageTimeoutW(
+                hwnd,
+                WM_SETICON,
+                ICON_BIG as usize,
+                big as isize,
+                SMTO_ABORTIFHUNG,
+                1000,
+                &mut result,
+            );
+            let _ = SendMessageTimeoutW(
+                hwnd,
+                WM_SETICON,
+                ICON_SMALL as usize,
+                small as isize,
+                SMTO_ABORTIFHUNG,
+                1000,
+                &mut result,
+            );
+        }
+    }
+
+    pub fn apply_window_badge<F>(
         env_key: &str,
-        pid: u32,
+        browser_exec: &Path,
+        profile_dir: &Path,
+        initial_pid: u32,
         color_hex: &str,
         badge_text: &str,
-        env_label: &str,
-    ) {
-        if pid == 0 {
-            return;
-        }
+        find_pid: F,
+    ) where
+        F: Fn(&Path) -> Option<u32> + Send + 'static,
+    {
         let slot = gen_slot(env_key);
         let generation = slot.fetch_add(1, Ordering::SeqCst) + 1;
+        let browser_exec = browser_exec.to_path_buf();
+        let profile_dir = profile_dir.to_path_buf();
         let color_hex = color_hex.to_string();
         let badge_text = badge_text.to_string();
-        let description = format!("{env_label} ({badge_text})");
 
         thread::spawn(move || unsafe {
-            let co_hr = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
-            let com_initialized = co_hr >= 0;
-
-            let mut raw_taskbar: *mut c_void = null_mut();
-            let hr = CoCreateInstance(
-                &CLSID_TASKBAR_LIST,
-                null_mut(),
-                CLSCTX_INPROC_SERVER,
-                &IID_ITASKBAR_LIST3,
-                &mut raw_taskbar,
-            );
-            if hr < 0 || raw_taskbar.is_null() {
-                if com_initialized {
-                    CoUninitialize();
-                }
-                return;
-            }
-            let taskbar = raw_taskbar as *mut ITaskbarList3;
-            let init_hr = ((*(*taskbar).lp_vtbl).hr_init)(taskbar);
-            if init_hr < 0 {
-                ((*(*taskbar).lp_vtbl).release)(taskbar);
-                if com_initialized {
-                    CoUninitialize();
-                }
-                return;
-            }
-
-            let Some(hicon) = create_badge_hicon(&color_hex, &badge_text) else {
-                ((*(*taskbar).lp_vtbl).release)(taskbar);
-                if com_initialized {
-                    CoUninitialize();
-                }
+            let Some((hicon_big, hicon_small)) =
+                create_composite_hicons(&browser_exec, &color_hex, &badge_text)
+            else {
                 return;
             };
 
-            let desc_wide = to_wide(&description);
-            let mut applied: HashSet<isize> = HashSet::new();
+            let mut target_pid = initial_pid;
+            let mut resolved_fallback = false;
             let started = Instant::now();
 
             loop {
                 if slot.load(Ordering::SeqCst) != generation {
                     break;
                 }
-                if !process_alive(pid) {
-                    break;
-                }
-                let hwnds = top_level_windows_for_pid(pid);
-                for hwnd in hwnds {
-                    let key = hwnd as isize;
-                    if applied.insert(key) {
-                        let _ = ((*(*taskbar).lp_vtbl).set_overlay_icon)(
-                            taskbar,
-                            hwnd,
-                            hicon,
-                            desc_wide.as_ptr(),
-                        );
+                let mut hwnds = if target_pid != 0 {
+                    top_level_windows_for_pid(target_pid)
+                } else {
+                    Vec::new()
+                };
+
+                if hwnds.is_empty()
+                    && !resolved_fallback
+                    && (target_pid == 0
+                        || !process_alive(target_pid)
+                        || started.elapsed() >= Duration::from_secs(3))
+                {
+                    resolved_fallback = true;
+                    if let Some(found) = find_pid(&profile_dir) {
+                        target_pid = found;
+                        hwnds = top_level_windows_for_pid(target_pid);
                     }
                 }
+
+                if hwnds.is_empty()
+                    && resolved_fallback
+                    && (target_pid == 0 || !process_alive(target_pid))
+                {
+                    break;
+                }
+
+                for hwnd in hwnds {
+                    apply_icon_to_hwnd(hwnd, hicon_big, hicon_small);
+                }
+
                 let sleep_ms = if started.elapsed() < Duration::from_secs(12) {
-                    450
+                    500
                 } else {
                     2500
                 };
                 thread::sleep(Duration::from_millis(sleep_ms));
             }
 
-            DestroyIcon(hicon);
-            ((*(*taskbar).lp_vtbl).release)(taskbar);
-            if com_initialized {
-                CoUninitialize();
+            if hicon_small != hicon_big {
+                DestroyIcon(hicon_small);
             }
+            DestroyIcon(hicon_big);
         });
     }
 }
@@ -795,19 +869,39 @@ pub fn prepare_executable(
     }
 }
 
-pub fn apply_window_badge(
+pub fn apply_window_badge<F>(
     env_key: &str,
+    browser_exec: &Path,
+    profile_dir: &Path,
     pid: u32,
     color_hex: &str,
     badge_text: &str,
-    env_label: &str,
-) {
+    find_pid: F,
+) where
+    F: Fn(&Path) -> Option<u32> + Send + 'static,
+{
     #[cfg(target_os = "windows")]
     {
-        windows::apply_window_badge(env_key, pid, color_hex, badge_text, env_label);
+        windows::apply_window_badge(
+            env_key,
+            browser_exec,
+            profile_dir,
+            pid,
+            color_hex,
+            badge_text,
+            find_pid,
+        );
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (env_key, pid, color_hex, badge_text, env_label);
+        let _ = (
+            env_key,
+            browser_exec,
+            profile_dir,
+            pid,
+            color_hex,
+            badge_text,
+            find_pid,
+        );
     }
 }

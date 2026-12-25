@@ -92,6 +92,13 @@ pub struct InstallResult {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct DownloadedUpdate {
+    pub version: String,
+    pub path: String,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct UpdateLogView {
     pub path: String,
     pub exists: bool,
@@ -231,6 +238,36 @@ pub fn clear_pending_update(app: &AppHandle) {
                 }
             }
         }
+    }
+}
+
+pub fn refresh_windows_icon_cache_if_version_changed(app: &AppHandle) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::ptr::null;
+        use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+
+        let Ok(dir) = update_data_dir(app) else {
+            return;
+        };
+        let marker = dir.join("icon-cache-version.txt");
+        let current = current_version();
+        let previous = fs::read_to_string(&marker).unwrap_or_default();
+        if previous.trim() == current {
+            return;
+        }
+        unsafe {
+            SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, null(), null());
+        }
+        let _ = fs::write(&marker, current);
+        append_update_log(
+            app,
+            &format!("windows shell icon cache refreshed for version={current}"),
+        );
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
     }
 }
 
@@ -1433,6 +1470,216 @@ fn cleanup_work_dir(work_dir: &Path) {
     if work_dir.is_dir() {
         let _ = fs::remove_dir_all(work_dir);
     }
+}
+
+fn staged_updates_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = update_data_dir(app)?.join("staged");
+    fs::create_dir_all(&dir).map_err(|error| format!("创建更新暂存目录失败: {error}"))?;
+    Ok(dir)
+}
+
+pub fn download_update_background(
+    app: &AppHandle,
+    url: &str,
+    expected_sha256: &str,
+    version: &str,
+) -> Result<DownloadedUpdate, String> {
+    let url = url.trim();
+    let expected_sha256 = expected_sha256.trim().to_ascii_lowercase();
+    validate_install_url(url)?;
+    if !is_valid_sha256(&expected_sha256) {
+        return Err("更新清单缺少有效的 SHA256 校验值，无法后台下载".to_string());
+    }
+    if parse_version(version).is_none() || !is_newer(version, current_version()) {
+        return Err("更新版本号无效".to_string());
+    }
+    let extension = validate_artifact(url)?;
+    let safe_version = version
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric() || matches!(character, '.' | '-'))
+        .collect::<String>();
+    if safe_version.is_empty() {
+        return Err("更新版本号无效".to_string());
+    }
+
+    let staged_dir = staged_updates_dir(app)?;
+    let target = staged_dir.join(format!("DualDNS-Browser-{safe_version}.{extension}"));
+    if target.is_file() {
+        if let Ok(existing_hash) = sha256_file(&target) {
+            if existing_hash.eq_ignore_ascii_case(&expected_sha256) {
+                append_update_log(
+                    app,
+                    &format!(
+                        "background download reused cached installer: version={version} path={}",
+                        target.display()
+                    ),
+                );
+                return Ok(DownloadedUpdate {
+                    version: version.to_string(),
+                    path: target.to_string_lossy().to_string(),
+                    sha256: expected_sha256,
+                });
+            }
+        }
+        let _ = fs::remove_file(&target);
+    }
+
+    // Clean up older staged installers before downloading the new version.
+    if let Ok(entries) = fs::read_dir(&staged_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path != target && path.is_file() {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.as_secs())
+        .unwrap_or(0);
+    let temp = staged_dir.join(format!(
+        "DualDNS-Browser-{safe_version}.{extension}.{}-{stamp}.part",
+        std::process::id()
+    ));
+    append_update_log(
+        app,
+        &format!("background download start: version={version} url={url}"),
+    );
+
+    let downloaded = download_with_ureq(app, url, &temp, None).or_else(|first_error| {
+        append_update_log(
+            app,
+            &format!("background primary download failed: {first_error}"),
+        );
+        let _ = fs::remove_file(&temp);
+        download_with_curl(app, url, &temp, None)
+            .map_err(|second_error| format!("{first_error}；系统下载回退失败: {second_error}"))
+    });
+    let actual_sha256 = match downloaded {
+        Ok(value) => value,
+        Err(error) => {
+            append_update_log(app, &format!("background download failed: {error}"));
+            let _ = fs::remove_file(&temp);
+            return Err(error);
+        }
+    };
+    if !actual_sha256.eq_ignore_ascii_case(&expected_sha256) {
+        append_update_log(app, "background download sha256 mismatch; discarded");
+        let _ = fs::remove_file(&temp);
+        return Err("后台下载的更新包 SHA256 校验失败，已自动丢弃".to_string());
+    }
+    fs::rename(&temp, &target).map_err(|error| {
+        let _ = fs::remove_file(&temp);
+        format!("保存后台更新包失败: {error}")
+    })?;
+    append_update_log(
+        app,
+        &format!(
+            "background download ready: version={version} path={} sha256={actual_sha256}",
+            target.display()
+        ),
+    );
+    Ok(DownloadedUpdate {
+        version: version.to_string(),
+        path: target.to_string_lossy().to_string(),
+        sha256: expected_sha256,
+    })
+}
+
+pub fn install_downloaded_update<F>(
+    app: &AppHandle,
+    path: &str,
+    expected_sha256: &str,
+    version: &str,
+    before_install: F,
+) -> Result<InstallResult, String>
+where
+    F: FnOnce(),
+{
+    let expected_sha256 = expected_sha256.trim().to_ascii_lowercase();
+    if !is_valid_sha256(&expected_sha256) {
+        return Err("更新清单缺少有效的 SHA256 校验值，无法安全安装".to_string());
+    }
+    if parse_version(version).is_none() || !is_newer(version, current_version()) {
+        return Err("更新版本号无效，请重新检查更新".to_string());
+    }
+    let staged_dir = staged_updates_dir(app)?;
+    let canonical_dir = fs::canonicalize(&staged_dir)
+        .map_err(|error| format!("定位更新暂存目录失败: {error}"))?;
+    let canonical_file = fs::canonicalize(Path::new(path.trim()))
+        .map_err(|_| "已下载的更新包不存在，请重新检查更新".to_string())?;
+    if !canonical_file.starts_with(&canonical_dir) || !canonical_file.is_file() {
+        return Err("更新包路径不在应用受信任的暂存目录内，已阻止安装".to_string());
+    }
+    let _ = validate_artifact(&canonical_file.to_string_lossy())?;
+
+    emit_download_progress(app, "verifying", 1, 1);
+    let actual_sha256 = sha256_file(&canonical_file)?;
+    if !actual_sha256.eq_ignore_ascii_case(&expected_sha256) {
+        append_update_log(app, "staged installer sha256 mismatch; install blocked");
+        let _ = fs::remove_file(&canonical_file);
+        return Err("已下载的更新包 SHA256 校验失败，请重新下载".to_string());
+    }
+
+    let safe_version = version
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric() || matches!(character, '.' | '-'))
+        .collect::<String>();
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.as_secs())
+        .unwrap_or(0);
+    let work_dir = env::temp_dir().join(format!(
+        "dualdns-update-{safe_version}-{}-{stamp}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&work_dir).map_err(|error| format!("创建更新临时目录失败: {error}"))?;
+
+    append_update_log(
+        app,
+        &format!(
+            "installing staged update: version={version} path={}",
+            canonical_file.display()
+        ),
+    );
+    record_pending_update(app, version);
+    before_install();
+    let install_result = {
+        #[cfg(target_os = "macos")]
+        {
+            install_macos(app, &canonical_file, version, &work_dir)
+        }
+        #[cfg(target_os = "windows")]
+        {
+            install_windows(app, &canonical_file, version)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            Err("当前系统暂不支持应用内更新".to_string())
+        }
+    };
+    let message = match install_result {
+        Ok(message) => {
+            append_update_log(app, &format!("staged install prepared: {message}"));
+            let _ = fs::remove_file(&canonical_file);
+            message
+        }
+        Err(error) => {
+            append_update_log(app, &format!("staged install failed: {error}"));
+            clear_pending_update(app);
+            cleanup_work_dir(&work_dir);
+            return Err(error);
+        }
+    };
+
+    #[cfg(target_os = "windows")]
+    cleanup_work_dir(&work_dir);
+
+    Ok(InstallResult {
+        version: version.to_string(),
+        message,
+    })
 }
 
 pub fn download_and_install<F>(

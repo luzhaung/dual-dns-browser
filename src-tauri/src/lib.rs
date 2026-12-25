@@ -69,7 +69,7 @@ impl Default for Settings {
 struct AppState {
     settings: Mutex<Settings>,
     proxies: Mutex<HashMap<String, CommandChild>>,
-    markers: Mutex<HashMap<String, std::thread::JoinHandle<()>>>,
+    markers: Mutex<HashMap<String, marker::MarkerHandle>>,
     lan: Mutex<Option<CommandChild>>,
     lan_lock: Mutex<()>,
     sessions: Mutex<Vec<BrowserSession>>,
@@ -1069,11 +1069,57 @@ fn detect_browsers() -> Vec<BrowserOption> {
         .collect()
 }
 
+fn resolve_browser_executable(path: &Path) -> Option<PathBuf> {
+    if path.is_file() {
+        return Some(path.to_path_buf());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let trimmed = path.to_string_lossy();
+        let clean = Path::new(trimmed.trim_end_matches('/'));
+        if clean.is_dir() && clean.extension().and_then(|v| v.to_str()) == Some("app") {
+            let macos_dir = clean.join("Contents/MacOS");
+            let plist = clean.join("Contents/Info.plist");
+            if plist.is_file() {
+                if let Ok(output) = Command::new("/usr/bin/plutil")
+                    .args(["-extract", "CFBundleExecutable", "raw", "-o", "-"])
+                    .arg(&plist)
+                    .output()
+                {
+                    if output.status.success() {
+                        let exec_name = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                        if !exec_name.is_empty() {
+                            let candidate = macos_dir.join(exec_name);
+                            if candidate.is_file() {
+                                return Some(candidate);
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(stem) = clean.file_stem() {
+                let candidate = macos_dir.join(stem);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+            if let Ok(entries) = fs::read_dir(&macos_dir) {
+                for entry in entries.flatten() {
+                    let candidate = entry.path();
+                    if candidate.is_file() {
+                        return Some(candidate);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 fn resolve_browser(settings: &Settings) -> Result<PathBuf, String> {
     let configured = settings.browser_path.trim();
     if !configured.is_empty() {
-        let path = PathBuf::from(configured);
-        if path.is_file() {
+        if let Some(path) = resolve_browser_executable(Path::new(configured)) {
             return Ok(path);
         }
         return Err(format!(
@@ -1082,9 +1128,8 @@ fn resolve_browser(settings: &Settings) -> Result<PathBuf, String> {
     }
 
     if let Ok(path) = std::env::var("DUALDNS_BROWSER") {
-        let path = PathBuf::from(path);
-        if path.is_file() {
-            return Ok(path);
+        if let Some(resolved) = resolve_browser_executable(Path::new(&path)) {
+            return Ok(resolved);
         }
     }
 
@@ -1376,7 +1421,8 @@ async fn pick_browser(app: AppHandle) -> Option<BrowserOption> {
         .set_title("选择浏览器可执行文件")
         .blocking_pick_file()?;
     let path = file.into_path().ok()?;
-    Some(browser_option(&path))
+    let resolved = resolve_browser_executable(&path).unwrap_or(path);
+    Some(browser_option(&resolved))
 }
 
 #[tauri::command]
@@ -1388,10 +1434,14 @@ async fn save_settings(app: AppHandle, settings: Settings) -> Result<String, Str
 
 fn save_settings_blocking(app: AppHandle, settings: Settings) -> Result<String, String> {
     let state = app.state::<AppState>();
-    let browser_path = settings.browser_path.trim().to_string();
-    if !browser_path.is_empty() && !Path::new(&browser_path).is_file() {
-        return Err(format!("浏览器路径不存在：{browser_path}"));
-    }
+    let raw_browser_path = settings.browser_path.trim().to_string();
+    let browser_path = if raw_browser_path.is_empty() {
+        String::new()
+    } else {
+        let resolved = resolve_browser_executable(Path::new(&raw_browser_path))
+            .ok_or_else(|| format!("浏览器路径不存在：{raw_browser_path}"))?;
+        resolved.to_string_lossy().to_string()
+    };
     let normalized = Settings {
         internal_dns: validate_dns(&settings.internal_dns)?,
         external_dns: validate_dns(&settings.external_dns)?,
@@ -1428,10 +1478,11 @@ fn start_marker(
     let Ok(mut markers) = state.markers.lock() else {
         return;
     };
-    if let Some(handle) = markers.get(profile.key) {
-        if !handle.is_finished() {
+    if let Some(existing) = markers.get(profile.key) {
+        if !existing.is_finished() && existing.matches(&profile_dir, color, dns) {
             return;
         }
+        existing.stop();
     }
     let handle = marker::spawn(
         profile_dir,
@@ -1509,7 +1560,15 @@ fn open_env_blocking(
             pid,
         },
     );
-    dock_badge::apply_window_badge(profile.key, pid, &color, &badge_text, profile.label);
+    dock_badge::apply_window_badge(
+        profile.key,
+        &browser,
+        &profile_dir,
+        pid,
+        &color,
+        &badge_text,
+        find_browser_pid,
+    );
 
     if matches!(kind, BrowserKind::Chromium) {
         start_marker(&state, profile, &color, &dns, profile_dir);
@@ -1671,13 +1730,17 @@ fn restore_browser_sessions(app: AppHandle) {
             );
         }
         let badge_text = badge_text_for(&settings, &session.env);
-        dock_badge::apply_window_badge(
-            profile.key,
-            session.pid,
-            &color,
-            &badge_text,
-            profile.label,
-        );
+        if let Ok(browser) = resolve_browser(&settings) {
+            dock_badge::apply_window_badge(
+                profile.key,
+                &browser,
+                Path::new(&session.profile_dir),
+                session.pid,
+                &color,
+                &badge_text,
+                find_browser_pid,
+            );
+        }
         restored.push(session);
     }
 
@@ -2023,6 +2086,66 @@ async fn check_for_updates(
     tauri::async_runtime::spawn_blocking(move || update::check_for_updates(&app, &source))
         .await
         .map_err(|error| format!("检查更新失败: {error}"))?
+}
+
+#[tauri::command]
+async fn download_update_background(
+    app: AppHandle,
+    url: String,
+    sha256: String,
+    version: String,
+) -> Result<update::DownloadedUpdate, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        update::download_update_background(&app, &url, &sha256, &version)
+    })
+    .await
+    .map_err(|error| format!("后台下载更新失败: {error}"))?
+}
+
+#[tauri::command]
+async fn install_downloaded_update(
+    app: AppHandle,
+    path: String,
+    sha256: String,
+    version: String,
+) -> Result<update::InstallResult, String> {
+    let exit_app = app.clone();
+    let prepare_app = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        update::install_downloaded_update(&app, &path, &sha256, &version, || {
+            if let Ok(mut mode) = prepare_app.state::<AppState>().exit_mode.lock() {
+                *mode = ExitMode::Update;
+            }
+            stop_all_proxies(&prepare_app);
+            stop_lan(&prepare_app.state::<AppState>());
+            std::thread::sleep(Duration::from_millis(250));
+        })
+    })
+    .await
+    .map_err(|error| format!("安装更新失败: {error}"))?;
+    let result = match result {
+        Ok(result) => result,
+        Err(error) => {
+            if let Ok(mut mode) = exit_app.state::<AppState>().exit_mode.lock() {
+                *mode = ExitMode::Normal;
+            }
+            exit_app
+                .state::<AppState>()
+                .prewarmed
+                .store(false, Ordering::SeqCst);
+            prewarm_proxies(exit_app.clone());
+            return Err(error);
+        }
+    };
+    if let Ok(mut mode) = exit_app.state::<AppState>().exit_mode.lock() {
+        *mode = ExitMode::Update;
+    }
+    let handle = exit_app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(900));
+        handle.exit(0);
+    });
+    Ok(result)
 }
 
 #[tauri::command]
@@ -2612,7 +2735,11 @@ pub fn run() {
             #[cfg(not(target_os = "macos"))]
             if let Some(icon) = app.default_window_icon() {
                 tray_builder = tray_builder.icon(icon.clone());
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.set_icon(icon.clone());
+                }
             }
+            update::refresh_windows_icon_cache_if_version_changed(&handle);
             let tray = tray_builder.build(app)?;
             *state.tray.lock().unwrap() = Some(tray);
 
@@ -2679,6 +2806,8 @@ pub fn run() {
             pick_browser,
             app_version,
             check_for_updates,
+            download_update_background,
+            install_downloaded_update,
             download_and_install,
             open_external_url,
             read_update_log,

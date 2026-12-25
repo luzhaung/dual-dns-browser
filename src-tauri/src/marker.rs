@@ -5,10 +5,36 @@ use std::{
     io::{Read, Write},
     net::TcpStream,
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     thread,
     time::Duration,
 };
 use tungstenite::{stream::MaybeTlsStream, Message, WebSocket};
+
+pub struct MarkerHandle {
+    profile_dir: PathBuf,
+    color: String,
+    dns: String,
+    stop: Arc<AtomicBool>,
+    handle: thread::JoinHandle<()>,
+}
+
+impl MarkerHandle {
+    pub fn matches(&self, profile_dir: &Path, color: &str, dns: &str) -> bool {
+        self.profile_dir == profile_dir && self.color == color && self.dns == dns
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.handle.is_finished()
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
 
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
@@ -172,7 +198,10 @@ fn send_json(socket: &mut Socket, value: Value) -> bool {
     socket.send(Message::Text(value.to_string())).is_ok()
 }
 
-fn start_page_session(ws_url: &str, script: &str) {
+fn start_page_session(ws_url: &str, script: &str, stop: Arc<AtomicBool>) {
+    if stop.load(Ordering::Relaxed) {
+        return;
+    }
     let Ok((mut socket, _)) = tungstenite::connect(ws_url) else {
         eprintln!("[marker] 连接页面失败: {ws_url}");
         return;
@@ -206,6 +235,10 @@ fn start_page_session(ws_url: &str, script: &str) {
     let mut last_evaluate = std::time::Instant::now();
 
     loop {
+        if stop.load(Ordering::Relaxed) {
+            let _ = socket.close(None);
+            break;
+        }
         if last_evaluate.elapsed() >= Duration::from_millis(1800) {
             if !evaluate(&mut socket, script, next_id) {
                 break;
@@ -261,13 +294,22 @@ pub fn spawn(
     label: String,
     color: String,
     dns: String,
-) -> thread::JoinHandle<()> {
-    thread::spawn(move || {
-        let script = marker_script(&key, &label, &color, &dns);
+) -> MarkerHandle {
+    let stop = Arc::new(AtomicBool::new(false));
+    let thread_stop = Arc::clone(&stop);
+    let thread_profile_dir = profile_dir.clone();
+    let thread_color = color.clone();
+    let thread_dns = dns.clone();
+
+    let handle = thread::spawn(move || {
+        let script = marker_script(&key, &label, &thread_color, &thread_dns);
         let mut workers: HashMap<String, thread::JoinHandle<()>> = HashMap::new();
 
         loop {
-            let Some(port) = read_devtools_port(&profile_dir) else {
+            if thread_stop.load(Ordering::Relaxed) {
+                break;
+            }
+            let Some(port) = read_devtools_port(&thread_profile_dir) else {
                 thread::sleep(Duration::from_millis(600));
                 continue;
             };
@@ -279,6 +321,9 @@ pub fn spawn(
 
             workers.retain(|_, handle| !handle.is_finished());
             for page in pages {
+                if thread_stop.load(Ordering::Relaxed) {
+                    break;
+                }
                 if page["type"].as_str() != Some("page") {
                     continue;
                 }
@@ -294,14 +339,23 @@ pub fn spawn(
                 }
                 let ws_url = format!("ws://127.0.0.1:{port}/devtools/page/{id}");
                 let script = script.clone();
+                let worker_stop = Arc::clone(&thread_stop);
                 eprintln!("[marker] 启动页面标记: {id} {url}");
                 workers.insert(
                     id.to_string(),
-                    thread::spawn(move || start_page_session(&ws_url, &script)),
+                    thread::spawn(move || start_page_session(&ws_url, &script, worker_stop)),
                 );
             }
 
             thread::sleep(Duration::from_millis(700));
         }
-    })
+    });
+
+    MarkerHandle {
+        profile_dir,
+        color,
+        dns,
+        stop,
+        handle,
+    }
 }

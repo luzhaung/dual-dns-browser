@@ -78,7 +78,7 @@
           title="检查更新"
         >
           <span class="version-dot" id="versionDot"></span>
-          <span id="versionLabel">v1.2.19</span>
+          <span id="versionLabel">v1.2.20</span>
           <svg class="version-refresh" viewBox="0 0 16 16" aria-hidden="true">
             <path
               d="M13 8a5 5 0 1 1-1.46-3.54M13 3v3.2H9.8"
@@ -257,7 +257,27 @@
             />
             <button class="pick-button" id="pickBrowser" type="button">浏览…</button>
           </div>
+          <button
+            class="browser-remove-btn"
+            id="removeCustomBrowserBtn"
+            type="button"
+            title="删除当前自定义浏览器"
+            aria-label="删除当前自定义浏览器"
+            hidden
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                d="M3.5 4.5h9M6 4.5V3.2c0-.4.3-.7.7-.7h2.6c.4 0 .7.3.7.7v1.3M4.8 4.5l.5 8.2c0 .5.4.8.9.8h3.6c.5 0 .9-.3.9-.8l.5-8.2"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.35"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
         </div>
+        <div class="custom-browser-list" id="customBrowserList" hidden></div>
 
         <div class="browser-note" id="browserNote">
           Chrome / Edge 支持页面内彩色边框与标题前缀；Firefox 使用窗口顶部色条区分。
@@ -964,7 +984,7 @@ const info = window.__DUALDNS_ENV__;
           <div class="update-toolbar">
             <div class="update-current">
               <span class="update-label">当前版本</span>
-              <strong id="updateCurrentVersion">v1.2.19</strong>
+              <strong id="updateCurrentVersion">v1.2.20</strong>
             </div>
             <label class="update-source" for="updateSource">
               <span class="update-label">更新源</span>
@@ -980,6 +1000,14 @@ const info = window.__DUALDNS_ENV__;
               </span>
             </label>
           </div>
+
+          <label class="update-auto-row" for="updateAutoToggle">
+            <span class="update-auto-copy">
+              <strong>自动检查并后台下载更新</strong>
+              <small>每 30 分钟静默检查，有新版本自动下载并提示，仅在你点击后才重启更新</small>
+            </span>
+            <input id="updateAutoToggle" type="checkbox" checked />
+          </label>
 
           <button class="update-check-button" id="updateCheck" type="button">
             <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -1004,7 +1032,7 @@ const info = window.__DUALDNS_ENV__;
             <div class="update-result-head">
               <div>
                 <span class="update-label">最新版本</span>
-                <strong id="updateLatest">v1.2.19</strong>
+                <strong id="updateLatest">v1.2.20</strong>
               </div>
               <span class="update-badge" id="updateBadge">有新版本</span>
             </div>

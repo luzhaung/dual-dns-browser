@@ -1,21 +1,21 @@
 {
-  "version": "1.2.19",
-  "published_at": "2026-12-24T14:30:14.324Z",
-  "notes": "## v1.2.19\n\n补齐 Windows 内外网浏览器任务栏右下角自定义角标，与 macOS 保持一致的环境区分体验。\n\n- Windows 打开内网、外网浏览器后，自动通过任务栏原生接口（`ITaskbarList3::SetOverlayIcon`）在浏览器任务栏图标右下角叠加白边 + 主题色圆形/胶囊角标（默认“内”/“外”）。\n- 支持自定义最多 2 个字符（中文与英文均可），按背景亮度自动切换文字颜色，应用内更新重启恢复的浏览器窗口也会自动重新挂上角标。\n- Windows 端界面标签自动显示为“任务栏角标文字”。",
-  "release_page": "https://gitee.com/phpbest/dual-dns-browser/releases/tag/v1.2.19",
+  "version": "1.2.20",
+  "published_at": "2026-12-25T03:50:19.983Z",
+  "notes": "## v1.2.20\n\n新增自动静默下载更新（用户手动重启）、局域网在线列表版本号展示、自定义浏览器一键删除，并修复 Windows 任务栏角标/图标缓存与 macOS 自定义 `.app` 浏览器边框注入问题。\n\n- 新增“自动检查并后台下载更新”开关（默认开启）：每 30 分钟静默检查，发现新版本自动后台下载并校验 SHA256，完成后提示“重启并更新”，绝不自动重启打断工作。\n- 局域网快传“在线电脑”列表追加对方 APP 版本号（单行展示，超出显示省略号，悬停看完整信息）。\n- 修复 Windows 浏览器任务栏角标未显示的问题：改为直接提取浏览器图标并合成右下角白边彩色角标，通过 `WM_SETICON` 生效；同步修复 Windows 升级后桌面与任务栏图标仍停留在旧图标缓存的问题。\n- 修复 macOS 选择 `.app`（如 `ego lite.app`）报路径不存在，以及切换浏览器/颜色/DNS 后页面彩色边框未重建的问题。\n- 非自动发现的自定义浏览器支持一键删除。",
+  "release_page": "https://gitee.com/phpbest/dual-dns-browser/releases/tag/v1.2.20",
   "downloads": {
-    "macos-aarch64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.19/DualDNS-Browser-1.2.19-macOS-AppleSilicon.dmg",
-    "macos-x86_64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.19/DualDNS-Browser-1.2.19-macOS-Intel.dmg",
-    "windows-x86_64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.19/DualDNS-Browser-1.2.19-Windows-x64-Setup.exe"
+    "macos-aarch64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.20/DualDNS-Browser-1.2.20-macOS-AppleSilicon.dmg",
+    "macos-x86_64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.20/DualDNS-Browser-1.2.20-macOS-Intel.dmg",
+    "windows-x86_64": "https://gitee.com/phpbest/dual-dns-browser/releases/download/v1.2.20/DualDNS-Browser-1.2.20-Windows-x64-Setup.exe"
   },
   "checksums": {
-    "macos-aarch64": "481463d932bbdb9b1218d632c2c733567e752ffff43582486977eeb70df13a0b",
-    "macos-x86_64": "6cbf78df1489d3a3174de8c11fc235a4d4fd04c329c6336b6ef9a9fdca97a5f3",
-    "windows-x86_64": "5b2dbf6673b96e0fa66aa1a96b417d55051a4b73f5f40d55a1f86306a9ea045e"
+    "macos-aarch64": "4e4852014db3cca35140508f0638e24a62c40b75f2f26c566db7df22f788682f",
+    "macos-x86_64": "9135fde016a317d3ef4653f77f1be6da3de3bf1ef3b5057fd09ac465990b3b1a",
+    "windows-x86_64": "f1b6a295b6ec4f72b8278366c84efa2a20b135deb3fae59f1186435ae5430e38"
   },
   "sizes": {
-    "macos-aarch64": 7642701,
-    "macos-x86_64": 8261972,
-    "windows-x86_64": 4668555
+    "macos-aarch64": 7672644,
+    "macos-x86_64": 8276651,
+    "windows-x86_64": 4679415
   }
 }

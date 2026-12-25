@@ -15,11 +15,13 @@ const proxyDot = document.getElementById("proxyDot");
 const toasts = document.getElementById("toasts");
 const bothShortcut = document.getElementById("bothShortcut");
 const browserSelect = document.getElementById("browserSelect");
+const browserDropdown = document.getElementById("browserDropdown");
+const browserTrigger = document.getElementById("browserTrigger");
+const browserTriggerLabel = document.getElementById("browserTriggerLabel");
+const browserMenu = document.getElementById("browserMenu");
 const browserPath = document.getElementById("browserPath");
 const customPathRow = document.getElementById("customPathRow");
 const pickBrowser = document.getElementById("pickBrowser");
-const removeCustomBrowserBtn = document.getElementById("removeCustomBrowserBtn");
-const customBrowserList = document.getElementById("customBrowserList");
 const browserNote = document.getElementById("browserNote");
 const internalColor = document.getElementById("internalColor");
 const externalColor = document.getElementById("externalColor");
@@ -196,7 +198,7 @@ let stagedUpdate = null;
 let updateInstallLink = null;
 let updateSource = readStorage("dualdns.updateSource", "auto");
 let autoUpdateEnabled = readStorage(AUTO_UPDATE_KEY, "1") !== "0";
-let currentVersion = "1.2.20";
+let currentVersion = "1.2.21";
 let currentPlatformLabel = "";
 let dismissedUpdate = readStorage("dualdns.dismissedUpdate", "");
 let pendingUpdateInfo = null;
@@ -1160,77 +1162,93 @@ function friendlyError(error) {
   return "操作失败，请重试";
 }
 
-function renderBrowserOptions() {
-  const previous = browserSelect.value;
-  browserSelect.textContent = "";
-
-  const auto = document.createElement("option");
-  auto.value = AUTO;
-  const detected = browserOptions[0];
-  auto.textContent = detected ? `自动检测（${detected.name}）` : "自动检测";
-  browserSelect.appendChild(auto);
-
-  browserOptions.forEach((option) => {
-    const item = document.createElement("option");
-    item.value = option.path;
-    item.textContent = option.name;
-    item.dataset.kind = option.kind;
-    browserSelect.appendChild(item);
-  });
-
-  const custom = document.createElement("option");
-  custom.value = CUSTOM;
-  custom.textContent = "自定义路径…";
-  browserSelect.appendChild(custom);
-
-  if (previous) browserSelect.value = previous;
+function closeBrowserMenu() {
+  if (!browserMenu || browserMenu.hidden) return;
+  browserMenu.hidden = true;
+  browserTrigger?.setAttribute("aria-expanded", "false");
 }
 
-function renderCustomBrowserChips() {
-  if (!customBrowserList) return;
-  customBrowserList.textContent = "";
-  if (customBrowsers.length === 0) {
-    customBrowserList.hidden = true;
-    return;
+function toggleBrowserMenu() {
+  if (!browserMenu) return;
+  const opening = browserMenu.hidden;
+  browserMenu.hidden = !opening;
+  browserTrigger?.setAttribute("aria-expanded", opening ? "true" : "false");
+}
+
+function setBrowserSelectValue(value) {
+  browserSelect.value = value;
+  renderBrowserOptions();
+}
+
+function renderBrowserOptions() {
+  const selected = browserSelect.value || AUTO;
+  const detected = browserOptions[0];
+  const autoLabel = detected ? `自动检测（${detected.name}）` : "自动检测";
+
+  const entries = [
+    { value: AUTO, label: autoLabel, removable: false },
+    ...browserOptions.map((option) => ({
+      value: option.path,
+      label: option.name,
+      removable: !detectedBrowserPaths.has(option.path),
+    })),
+    { value: CUSTOM, label: "自定义路径…", removable: false },
+  ];
+
+  const activeEntry = entries.find((entry) => entry.value === selected) || entries[0];
+  if (browserTriggerLabel) {
+    browserTriggerLabel.textContent = activeEntry.label;
   }
-  customBrowserList.hidden = false;
-  const selected = browserSelect.value;
-  customBrowsers.forEach((item) => {
-    const chip = document.createElement("span");
-    chip.className = `custom-browser-chip${selected === item.path ? " active" : ""}`;
-    chip.title = item.path;
-    const nameBtn = document.createElement("button");
-    nameBtn.type = "button";
-    nameBtn.className = "custom-browser-chip-name";
-    nameBtn.textContent = item.name;
-    nameBtn.addEventListener("click", () => {
-      browserSelect.value = item.path;
-      browserPath.value = item.path;
+
+  if (!browserMenu) return;
+  browserMenu.textContent = "";
+  entries.forEach((entry) => {
+    const row = document.createElement("div");
+    row.className = `browser-option${entry.value === activeEntry.value ? " selected" : ""}`;
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-selected", entry.value === activeEntry.value ? "true" : "false");
+
+    const main = document.createElement("span");
+    main.className = "browser-option-main";
+    const check = document.createElement("span");
+    check.className = "browser-option-check";
+    check.textContent = "✓";
+    const label = document.createElement("span");
+    label.className = "browser-option-label";
+    label.textContent = entry.label;
+    main.appendChild(check);
+    main.appendChild(label);
+    row.appendChild(main);
+
+    if (entry.removable) {
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "browser-option-del";
+      del.title = `删除 ${entry.label}`;
+      del.setAttribute("aria-label", `删除 ${entry.label}`);
+      del.innerHTML =
+        '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 4.5h9M6 4.5V3.2c0-.4.3-.7.7-.7h2.6c.4 0 .7.3.7.7v1.3M4.8 4.5l.5 8.2c0 .5.4.8.9.8h3.6c.5 0 .9-.3.9-.8l.5-8.2" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      del.addEventListener("click", (event) => {
+        event.stopPropagation();
+        removeCustomBrowser(entry.value);
+      });
+      row.appendChild(del);
+    }
+
+    row.addEventListener("click", () => {
+      setBrowserSelectValue(entry.value);
+      closeBrowserMenu();
       syncBrowserUi();
       syncDirty();
     });
-    const delBtn = document.createElement("button");
-    delBtn.type = "button";
-    delBtn.className = "custom-browser-chip-del";
-    delBtn.textContent = "×";
-    delBtn.title = `删除自定义浏览器 ${item.name}`;
-    delBtn.setAttribute("aria-label", `删除自定义浏览器 ${item.name}`);
-    delBtn.addEventListener("click", () => removeCustomBrowser(item.path));
-    chip.appendChild(nameBtn);
-    chip.appendChild(delBtn);
-    customBrowserList.appendChild(chip);
+    browserMenu.appendChild(row);
   });
 }
 
 function syncBrowserUi() {
-  const value = browserSelect.value;
+  const value = browserSelect.value || AUTO;
   customPathRow.hidden = value !== CUSTOM;
-  const isCustomOption =
-    value !== AUTO && value !== CUSTOM && !detectedBrowserPaths.has(value);
-  if (removeCustomBrowserBtn) {
-    removeCustomBrowserBtn.hidden = !isCustomOption;
-  }
-  renderCustomBrowserChips();
+  renderBrowserOptions();
   const isFirefox =
     browserOptions.find((option) => option.path === value)?.kind === "firefox";
   browserNote.textContent = isFirefox
@@ -2960,9 +2978,19 @@ function toggleLanRename() {
   input.addEventListener("change", clampBadgeInput);
 });
 
-browserSelect.addEventListener("change", () => {
-  syncBrowserUi();
-  syncDirty();
+browserTrigger?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  toggleBrowserMenu();
+});
+
+document.addEventListener("click", (event) => {
+  if (browserDropdown && !browserDropdown.contains(event.target)) {
+    closeBrowserMenu();
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeBrowserMenu();
 });
 
 pickBrowser.addEventListener("click", async () => {
@@ -2973,9 +3001,8 @@ pickBrowser.addEventListener("click", async () => {
     addCustomBrowser(option);
     if (!browserOptions.some((item) => item.path === option.path)) {
       browserOptions.push(option);
-      renderBrowserOptions();
     }
-    browserSelect.value = option.path;
+    setBrowserSelectValue(option.path);
     browserPath.value = option.path;
     syncBrowserUi();
     syncDirty();
@@ -2983,12 +3010,6 @@ pickBrowser.addEventListener("click", async () => {
     showToast(friendlyError(error), "error");
   }
 });
-
-if (removeCustomBrowserBtn) {
-  removeCustomBrowserBtn.addEventListener("click", () => {
-    removeCustomBrowser(browserSelect.value);
-  });
-}
 
 saveBtn.addEventListener("click", () => saveSettings());
 resetBtn.addEventListener("click", () => {

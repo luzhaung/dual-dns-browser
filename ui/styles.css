@@ -777,13 +777,17 @@ h2 {
 }
 
 .browser-option-del {
-  display: inline-grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 22px;
   height: 22px;
+  margin: 0;
+  padding: 0;
   flex: none;
   border: 0;
   border-radius: 6px;
+  line-height: 0;
   color: var(--ink-faint);
   background: transparent;
   cursor: pointer;
@@ -805,8 +809,10 @@ h2 {
 }
 
 .browser-option-del svg {
+  display: block;
   width: 13px;
   height: 13px;
+  flex: none;
 }
 
 .browser-note {
@@ -1733,6 +1739,73 @@ body.help-open {
 .faq-item p {
   font-size: 10.5px;
   line-height: 1.65;
+}
+
+.faq-prompt-card {
+  margin-top: 8px;
+  border: 1px solid rgba(19, 35, 60, 0.1);
+  border-radius: 10px;
+  background: rgba(246, 248, 252, 0.92);
+  overflow: hidden;
+}
+
+.faq-prompt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid rgba(19, 35, 60, 0.08);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.faq-prompt-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  margin: 0;
+  padding: 0 9px;
+  border: 1px solid rgba(47, 123, 255, 0.28);
+  border-radius: 6px;
+  color: var(--internal);
+  background: rgba(47, 123, 255, 0.08);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.faq-prompt-copy:hover {
+  border-color: rgba(47, 123, 255, 0.5);
+  background: rgba(47, 123, 255, 0.14);
+}
+
+.faq-prompt-copy.copied {
+  border-color: rgba(22, 163, 74, 0.35);
+  color: #15803d;
+  background: rgba(22, 163, 74, 0.1);
+}
+
+.faq-prompt-copy svg {
+  display: block;
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+.faq-prompt-text {
+  margin: 0;
+  padding: 10px 12px;
+  color: #32435c;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 10.5px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
 }
 
 .help-foot {
@@ -4566,6 +4639,37 @@ html[data-platform="windows"] .toast {
 
 :root[data-theme="dark"] .faq-item strong {
   color: var(--ink);
+}
+
+:root[data-theme="dark"] .faq-prompt-card {
+  border-color: var(--line);
+  background: #141d2b;
+}
+
+:root[data-theme="dark"] .faq-prompt-head {
+  border-bottom-color: var(--line);
+  color: var(--ink-soft);
+}
+
+:root[data-theme="dark"] .faq-prompt-copy {
+  border-color: rgba(110, 168, 255, 0.32);
+  color: #8cb8ff;
+  background: rgba(47, 123, 255, 0.16);
+}
+
+:root[data-theme="dark"] .faq-prompt-copy:hover {
+  border-color: rgba(110, 168, 255, 0.52);
+  background: rgba(47, 123, 255, 0.24);
+}
+
+:root[data-theme="dark"] .faq-prompt-copy.copied {
+  border-color: rgba(74, 222, 128, 0.38);
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.16);
+}
+
+:root[data-theme="dark"] .faq-prompt-text {
+  color: #c9d6ea;
 }
 
 :root[data-theme="dark"] .help-foot {

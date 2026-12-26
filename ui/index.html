@@ -78,7 +78,7 @@
           title="检查更新"
         >
           <span class="version-dot" id="versionDot"></span>
-          <span id="versionLabel">v1.2.24</span>
+          <span id="versionLabel">v1.2.25</span>
           <svg class="version-refresh" viewBox="0 0 16 16" aria-hidden="true">
             <path
               d="M13 8a5 5 0 1 1-1.46-3.54M13 3v3.2H9.8"
@@ -680,6 +680,28 @@ const info = window.__DUALDNS_ENV__;
           <section class="help-section">
             <h3>常见问题</h3>
             <div class="faq-item">
+              <strong>如何让 AI Agent 识别当前是内网还是外网浏览器？</strong>
+              <p>可以把下面这段提示词直接复制到 Claude / Codex / Cursor 等 Agent 的系统指令或对话中，让它优先通过稳定接口区分环境：</p>
+              <div class="faq-prompt-card">
+                <div class="faq-prompt-head">
+                  <span>AI Agent 提示词</span>
+                  <button class="faq-prompt-copy" id="copyAgentPromptBtn" type="button">
+                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.35" />
+                      <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7" fill="none" stroke="currentColor" stroke-width="1.35" />
+                    </svg>
+                    <span id="copyAgentPromptLabel">一键复制</span>
+                  </button>
+                </div>
+                <pre class="faq-prompt-text" id="agentPromptText">我使用 DualDNS Browser 同时打开了内网和外网两个独立浏览器窗口（同一域名会解析到不同环境，Cookie 与登录态互相独立）。
+操作浏览器前，请先按以下优先级识别当前页面所属环境，不要混用窗口：
+1. 优先在页面执行 JS 读取 `window.__DUALDNS_ENV__`（返回 `{ env: "internal" | "external", label, dns }`）或 `document.documentElement.dataset.dualdnsEnv`（`"internal"` 为内网，`"external"` 为外网）。
+2. 若页面刚打开尚未注入，等待页面加载完成重试，或通过标签页标题前缀（`【内网环境】` / `【外网环境】`）确认。
+3. 从进程或代理端口区分：内网浏览器走 `http://127.0.0.1:18080`，外网浏览器走 `http://127.0.0.1:18082`；独立配置目录路径包含 `internal-` 或 `external-`。
+请严格只在任务对应的环境窗口中操作；涉及内网测试或外网生产数据时，操作前先核对 `env` 字段。</pre>
+              </div>
+            </div>
+            <div class="faq-item">
               <strong>检查更新失败怎么办？</strong>
               <p>先确认能正常访问 gitee.com 或 github.com，再到更新弹窗中手动切换更新源重试。公司网络限制外部访问时，可以先用手机热点测试。</p>
             </div>
@@ -708,8 +730,8 @@ const info = window.__DUALDNS_ENV__;
               <p>先在正常模式下让两台电脑互相出现在在线电脑列表，再打开“隐身模式”，勾选你的另一台电脑并保存。之后只有名单中的电脑能发现你。隐身期间不能手动添加新 IP；需要新增设备时，先关闭隐身模式完成发现和勾选。</p>
             </div>
             <div class="faq-item">
-              <strong>开了 Clash / VPN 的 TUN 模式后，外网窗口打不开网站？</strong>
-              <p>外网窗口会绑定物理网卡出口，自己向填写的外网 DNS 查询并直连目标 IP，不读取本机 hosts，也不经过 Clash 的 DNS 分流规则。内网窗口仍然只走内网 DNS。若仍失败，请确认外网 DNS 和物理网卡可以正常上网。</p>
+              <strong>开了 Clash / VPN 后，外网窗口能正常访问 Google 吗？会串到内网吗？</strong>
+              <p>外网窗口默认采用“直连优先、失败自动回退本机代理”模式：可直连的公网站点（如公司公网域名）会优先通过外网 DNS 经物理网卡直连，不读取本机 hosts，也不受 Clash 内网分流规则影响；访问 Google 等海外站点直连失败或握手被重置时，会自动切换至本机系统代理 / Clash 端口。同时严格遵守系统代理绕过列表（macOS <code>ExceptionsList</code>、Windows <code>ProxyOverride</code>、<code>NO_PROXY</code>），内网窗口始终只走内网 DNS。</p>
             </div>
             <div class="faq-item">
               <strong>提示端口被占用？</strong>
@@ -975,7 +997,7 @@ const info = window.__DUALDNS_ENV__;
           <div class="update-toolbar">
             <div class="update-current">
               <span class="update-label">当前版本</span>
-              <strong id="updateCurrentVersion">v1.2.24</strong>
+              <strong id="updateCurrentVersion">v1.2.25</strong>
             </div>
             <label class="update-source" for="updateSource">
               <span class="update-label">更新源</span>
@@ -1020,7 +1042,7 @@ const info = window.__DUALDNS_ENV__;
             <div class="update-result-head">
               <div>
                 <span class="update-label">最新版本</span>
-                <strong id="updateLatest">v1.2.24</strong>
+                <strong id="updateLatest">v1.2.25</strong>
               </div>
               <span class="update-badge" id="updateBadge">有新版本</span>
             </div>

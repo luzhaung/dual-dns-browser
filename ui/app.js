@@ -42,6 +42,9 @@ const themeOptions = Array.from(document.querySelectorAll(".theme-option[data-th
 const helpModal = document.getElementById("helpModal");
 const helpClose = document.getElementById("helpClose");
 const helpDialog = helpModal.querySelector(".help-dialog");
+const copyAgentPromptBtn = document.getElementById("copyAgentPromptBtn");
+const copyAgentPromptLabel = document.getElementById("copyAgentPromptLabel");
+const agentPromptText = document.getElementById("agentPromptText");
 const updateBtn = document.getElementById("updateBtn");
 const versionLabel = document.getElementById("versionLabel");
 const versionDot = document.getElementById("versionDot");
@@ -198,7 +201,7 @@ let stagedUpdate = null;
 let updateInstallLink = null;
 let updateSource = readStorage("dualdns.updateSource", "auto");
 let autoUpdateEnabled = readStorage(AUTO_UPDATE_KEY, "1") !== "0";
-let currentVersion = "1.2.24";
+let currentVersion = "1.2.25";
 let currentPlatformLabel = "";
 let dismissedUpdate = readStorage("dualdns.dismissedUpdate", "");
 let pendingUpdateInfo = null;
@@ -299,11 +302,11 @@ function removeCustomBrowser(path) {
     (item) => item.path !== path || detectedBrowserPaths.has(item.path),
   );
   const wasSelected = browserSelect.value === path || browserPath.value.trim() === path;
-  renderBrowserOptions();
   if (wasSelected) {
     browserSelect.value = AUTO;
     browserPath.value = "";
   }
+  renderBrowserOptions();
   syncBrowserUi();
   syncDirty();
   showToast("已删除自定义浏览器");
@@ -693,7 +696,7 @@ function setUpdateStatus(kind, text) {
   updateStatusText.textContent = text;
 }
 
-function openUpdates() {
+function openUpdates({ skipCheck = false } = {}) {
   if (!updateModal.hidden) return;
   updateReturnFocus = document.activeElement;
   updateModal.hidden = false;
@@ -710,7 +713,7 @@ function openUpdates() {
           : `已是最新版本（v${updateInfo.latest_version}）。`,
     );
   }
-  if (!updateBusy && !updateInstallBusy) {
+  if (!skipCheck && !updateBusy && !updateInstallBusy) {
     checkForUpdates();
   }
 }
@@ -1127,6 +1130,7 @@ async function checkForUpdates({ startup = false } = {}) {
 
   try {
     const result = await invoke("check_for_updates", { source: updateSource });
+    if (updateInstallBusy) return;
     updateInfo = result;
     currentVersion = result.current_version;
     if (stagedUpdate && stagedUpdate.version !== result.latest_version) {
@@ -1157,7 +1161,9 @@ async function checkForUpdates({ startup = false } = {}) {
     updateBusy = false;
     updateBtn.disabled = false;
     updateBtn.classList.remove("loading");
-    updateCheck.disabled = false;
+    if (!updateInstallBusy) {
+      updateCheck.disabled = false;
+    }
     updateCheck.classList.remove("loading");
     updateCheckLabel.textContent = "检查更新";
   }
@@ -3220,10 +3226,58 @@ helpModal.addEventListener("keydown", (event) => {
   trapModalFocus(event, helpModal, helpDialog);
 });
 
-updateBtn.addEventListener("click", openUpdates);
+let copyPromptResetTimer = null;
+async function copyTextToClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall back to execCommand below.
+    }
+  }
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  textarea.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  textarea.remove();
+  return ok;
+}
+
+if (copyAgentPromptBtn && agentPromptText) {
+  copyAgentPromptBtn.addEventListener("click", async () => {
+    const text = agentPromptText.textContent?.trim() || "";
+    if (!text) return;
+    const ok = await copyTextToClipboard(text);
+    if (!ok) {
+      showToast("复制失败，请手动选中提示词复制", "error");
+      return;
+    }
+    copyAgentPromptBtn.classList.add("copied");
+    if (copyAgentPromptLabel) copyAgentPromptLabel.textContent = "已复制";
+    showToast("Agent 识别提示词已复制", "success");
+    if (copyPromptResetTimer) window.clearTimeout(copyPromptResetTimer);
+    copyPromptResetTimer = window.setTimeout(() => {
+      copyAgentPromptBtn.classList.remove("copied");
+      if (copyAgentPromptLabel) copyAgentPromptLabel.textContent = "一键复制";
+      copyPromptResetTimer = null;
+    }, 2000);
+  });
+}
+
+updateBtn.addEventListener("click", () => openUpdates());
 updateBannerOpen.addEventListener("click", () => {
   if (stagedUpdate && updateInfo && stagedUpdate.version === updateInfo.latest_version) {
-    openUpdates();
+    openUpdates({ skipCheck: true });
     installUpdate();
   } else {
     openUpdates();

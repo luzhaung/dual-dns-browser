@@ -1,21 +1,21 @@
 {
-  "version": "1.2.24",
-  "published_at": "2026-12-25T08:10:01.331Z",
-  "notes": "## v1.2.24\n\n修复 Windows 后台自动更新校验失败，以及连续发版时自动更新未一步升级到最新版的问题。\n\n- 修复 Windows 点击“立即重启并更新”时报“当前平台的更新包不是有效的 EXE 安装包”的问题（兼容 Windows 长路径前缀 `\\\\?\\` 校验）。\n- 打开“检查更新”弹窗时自动刷新远端最新版本；点击“立即重启并更新”前会自动核对远端，如已发布更新版本则一步直达最新版，无需连续更新两次。",
-  "release_page": "https://github.com/luzhaung/dual-dns-browser/releases/tag/v1.2.24",
+  "version": "1.2.25",
+  "published_at": "2026-12-26T09:29:30.797Z",
+  "notes": "## v1.2.25\n\n优化界面细节与帮助文档，并修复更新横幅竞态等小问题。\n\n- 修复“打开方式”下拉菜单中自定义浏览器删除图标未居中的问题。\n- “使用说明与常见问题”新增 AI Agent 识别内外网浏览器的标准提示词卡片，支持一键复制；同步更新 Clash / VPN 外网回退说明。\n- 修复点击顶部更新横幅“重启并更新”时并发检查覆盖安装进度条的竞态问题，以及删除当前选中自定义浏览器时的文案同步问题。",
+  "release_page": "https://github.com/luzhaung/dual-dns-browser/releases/tag/v1.2.25",
   "downloads": {
-    "macos-aarch64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.24/DualDNS-Browser-1.2.24-macOS-AppleSilicon.dmg",
-    "macos-x86_64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.24/DualDNS-Browser-1.2.24-macOS-Intel.dmg",
-    "windows-x86_64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.24/DualDNS-Browser-1.2.24-Windows-x64-Setup.exe"
+    "macos-aarch64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.25/DualDNS-Browser-1.2.25-macOS-AppleSilicon.dmg",
+    "macos-x86_64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.25/DualDNS-Browser-1.2.25-macOS-Intel.dmg",
+    "windows-x86_64": "https://github.com/luzhaung/dual-dns-browser/releases/download/v1.2.25/DualDNS-Browser-1.2.25-Windows-x64-Setup.exe"
   },
   "checksums": {
-    "macos-aarch64": "4a96767265152bd72bad42f63e402a221a4b3a88665f309da3c65b5a90d8bcd3",
-    "macos-x86_64": "0d7cf47b9d1751de06e30359acfadb93d2dce6727f54fd41199b8a96639474cf",
-    "windows-x86_64": "b172aaadfe91d6045238d58a9511d8093b313552636b88a2b4303473c363960e"
+    "macos-aarch64": "5adec91e436d1ba1dfa9afba418eb99835842bb46d429bf57581b7a4535e8fb6",
+    "macos-x86_64": "05c6d20504bd0ce93ff4b668bb500c785407e080ec29a4b67b33218194ca4154",
+    "windows-x86_64": "5e93cd3d2489883ae528b99cdfec00eeda39830f45709b91da99563b6d9d452d"
   },
   "sizes": {
-    "macos-aarch64": 7685669,
-    "macos-x86_64": 8288797,
-    "windows-x86_64": 4689930
+    "macos-aarch64": 7687014,
+    "macos-x86_64": 8291810,
+    "windows-x86_64": 4690713
   }
 }
